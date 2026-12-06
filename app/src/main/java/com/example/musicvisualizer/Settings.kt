@@ -128,6 +128,16 @@ object Registry {
     /** Shown in the "Audio levels" card; stored with the background (keys starting "bg."). */
     val levels: List<Param> = listOf(
         Param.Num("bg.contrast", "Contrast (higher = quiet parts drop lower)", 1f, 4f, 2f, "", 2),
+        Param.Choice(
+            "bg.levelScale", "Level scaling (analyzed files)",
+            listOf("Adaptive (every part fills the range)", "Whole song (quiet parts stay quiet)"), 0
+        ),
+        Param.Num("bg.timing", "Visual timing (+ = visuals earlier)", -300f, 300f, 0f, " ms"),
+    )
+
+    /** Shown in the "Audio source" card; stored with the background. */
+    val playback: List<Param> = listOf(
+        Param.Toggle("bg.loop", "Loop the song", false),
     )
 
     /** A Star is a glowing core that follows the audio, optionally with rays around it (that is a "Sun"). */
@@ -316,7 +326,7 @@ object Registry {
     )
 
     val byKey: Map<String, Param> by lazy {
-        ((global + modes.values.flatten()).flatMap { it.params } + perBarPosition + perBar + levels + perElement + hidden).associateBy { it.key }
+        ((global + modes.values.flatten()).flatMap { it.params } + perBarPosition + perBar + levels + playback + perElement + hidden).associateBy { it.key }
     }
 
     /** "fb.color#3" -> the "fb.color" setting. */

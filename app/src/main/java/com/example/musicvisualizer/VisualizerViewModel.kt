@@ -84,7 +84,64 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
         errorText = null
         positionMs = 0L
         player.start(uri)
+        startAnalysis(uri)
     }
+
+    // ---- Song analysis (whole file measured once, then visuals read from it) ----
+
+    /** The analysis of the open file, once ready. */
+    @Volatile private var analysis: SongAnalysis? = null
+    @Volatile private var analysisJob = 0
+    private val analysisExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val frameBuffer = FloatArray(analyzer.frameValues)
+
+    /** 0..1 while analyzing, 1 when ready, null when there is nothing to analyze. */
+    var analysisProgress by mutableStateOf<Float?>(null)
+        private set
+    var analysisFailed by mutableStateOf(false)
+        private set
+
+    val analysisReady: Boolean get() = analysis != null
+
+    private fun startAnalysis(uri: Uri) {
+        val app = getApplication<Application>()
+        val job = ++analysisJob
+        analysis = null
+        analysisFailed = false
+        analysisProgress = 0f
+        analysisExecutor.execute {
+            if (job != analysisJob) return@execute
+            val key = SongAnalysis.cacheKey(app, uri)
+            val result = SongAnalysis.loadCached(app, key, analyzer.frameValues)
+                ?: SongAnalysis.analyze(
+                    app, uri, key,
+                    onProgress = { p -> handler.post { if (job == analysisJob) analysisProgress = p } },
+                    isCancelled = { job != analysisJob }
+                )
+            handler.post {
+                if (job != analysisJob) return@post
+                analysis = result
+                analysisFailed = result == null
+                analysisProgress = if (result != null) 1f else null
+            }
+        }
+    }
+
+    // ---- Seeking ----
+
+    fun seekTo(ms: Long) {
+        val uri = currentUri ?: return
+        if (vmCapturingNow()) return
+        val dur = player.durationMs
+        val target = if (dur > 0) ms.coerceIn(0L, max(0L, dur - 500L)) else max(0L, ms)
+        errorText = null
+        player.start(uri, target, play = player.isPlaying || player.isFinished)
+        positionMs = target
+    }
+
+    fun skip(deltaMs: Long) = seekTo(player.positionMs + deltaMs)
+
+    private fun vmCapturingNow() = CaptureHub.isCapturing
 
     fun togglePlay() {
         val uri = currentUri ?: return
@@ -430,8 +487,24 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
     fun tick(dt: Float) {
         val cap = CaptureHub.isCapturing
         val feed: AudioFeed = if (cap) CaptureHub else player
-        analyzer.levelContrast = scene.background.num("bg.contrast")
-        analyzer.update(feed, dt)
+        val bg = scene.background
+        analyzer.levelContrast = bg.num("bg.contrast")
+        val a = analysis
+        if (!cap && a != null) {
+            // An analyzed file: read the levels for the exact moment being heard (shifted by the timing slider).
+            analyzer.fixedPeaks = if (bg.choice("bg.levelScale") == 1) a.peaks else null
+            a.valuesAt(player.positionSec + bg.num("bg.timing") / 1000.0, frameBuffer)
+            analyzer.updateFromFrame(frameBuffer, player.isPlaying, dt)
+        } else {
+            analyzer.fixedPeaks = null
+            analyzer.update(feed, dt)
+        }
+
+        // Loop: start the song again when it ends.
+        val uri = currentUri
+        if (!cap && uri != null && player.isFinished && player.error == null && bg.flag("bg.loop")) {
+            player.start(uri)
+        }
         renderer.update(scene, analyzer, dt)
 
         if (cap && player.isPlaying) player.pause() // never play a file and capture at the same time
@@ -479,5 +552,7 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
         handler.removeCallbacks(saveRunnable)
         SettingsStore.save(getApplication<Application>(), scene)
         player.stop()
+        analysisJob++
+        analysisExecutor.shutdown()
     }
 }

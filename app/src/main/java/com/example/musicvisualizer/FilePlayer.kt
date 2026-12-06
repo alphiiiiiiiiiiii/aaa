@@ -51,17 +51,24 @@ class FilePlayer(private val context: Context) : AudioFeed {
     val isPlaying: Boolean get() = wantPlay && !finished
     val isFinished: Boolean get() = finished
 
-    val positionMs: Long
+    /** Song time (in microseconds) of the first sample given to the current AudioTrack; set after a seek. */
+    @Volatile private var baseUs = 0L
+
+    /** Exact song time that is being heard right now, in seconds. */
+    val positionSec: Double
         get() {
-            val t = track ?: return if (finished) durationMs else 0L
+            if (finished) return durationMs / 1000.0
+            val t = track ?: return baseUs / 1_000_000.0
             val rate = sampleRate
-            if (rate <= 0) return 0L
+            if (rate <= 0) return baseUs / 1_000_000.0
             return try {
-                playedFrames(t) * 1000L / rate
+                baseUs / 1_000_000.0 + playedFrames(t).toDouble() / rate
             } catch (e: IllegalStateException) {
-                0L
+                baseUs / 1_000_000.0
             }
         }
+
+    val positionMs: Long get() = (positionSec * 1000.0).toLong()
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val focusRequest: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -76,19 +83,25 @@ class FilePlayer(private val context: Context) : AudioFeed {
         }
         .build()
 
-    fun start(uri: Uri) {
+    /**
+     * Starts decoding [uri] from [startMs]. With [play] false it is prepared but stays paused (used when seeking
+     * while paused). Seeking is done by starting again at the new time, which keeps the code simple and reliable.
+     */
+    fun start(uri: Uri, startMs: Long = 0L, play: Boolean = true) {
+        val keepDuration = if (startMs > 0L) durationMs else 0L
         stop()
         error = null
         finished = false
         framesWritten = 0L
         currentRate = 0
-        durationMs = 0L
+        durationMs = keepDuration
+        baseUs = startMs * 1000L
         history.fill(0f)
-        wantPlay = true
-        audioManager.requestAudioFocus(focusRequest)
+        wantPlay = play
+        if (play) audioManager.requestAudioFocus(focusRequest)
         val r = Run()
         run = r
-        thread = Thread({ decodeLoop(uri, r) }, "FilePlayer-decode").also { it.start() }
+        thread = Thread({ decodeLoop(uri, r, startMs * 1000L) }, "FilePlayer-decode").also { it.start() }
     }
 
     fun pause() {
@@ -182,7 +195,7 @@ class FilePlayer(private val context: Context) : AudioFeed {
         }
     }
 
-    private fun decodeLoop(uri: Uri, r: Run) {
+    private fun decodeLoop(uri: Uri, r: Run, startUs: Long) {
         var extractor: MediaExtractor? = null
         var codec: MediaCodec? = null
         var out: AudioTrack? = null
@@ -208,6 +221,8 @@ class FilePlayer(private val context: Context) : AudioFeed {
                 return
             }
             ex.selectTrack(trackIndex)
+            if (startUs > 0L) ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            var baseKnown = false
             durationMs = if (inFormat.containsKey(MediaFormat.KEY_DURATION)) inFormat.getLong(MediaFormat.KEY_DURATION) / 1000L else 0L
 
             val c = MediaCodec.createDecoderByType(mime)
@@ -247,6 +262,11 @@ class FilePlayer(private val context: Context) : AudioFeed {
                     }
                 } else if (outIdx >= 0) {
                     if (info.size > 0) {
+                        if (!baseKnown) {
+                            // The decoder may start a little before the requested time (at a sync point).
+                            baseUs = max(0L, info.presentationTimeUs)
+                            baseKnown = true
+                        }
                         if (out == null) {
                             val f = c.outputFormat
                             out = createTrack(f)

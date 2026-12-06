@@ -140,12 +140,108 @@ class AudioAnalyzer {
         return ((db + 55f) / 50f).coerceIn(0f, 1f)
     }
 
-    /** Call once per drawn frame. [dt] is seconds since the previous call. */
+    // Levels measured for the current frame, before auto-gain (all 0..1). Filled by [measure] or from a song analysis.
+    private var levBass = 0f
+    private var levMid = 0f
+    private var levHigh = 0f
+    private var levLoud = 0f
+
+    /** Number of values [measureInto] writes for one frame: every bar, then bass, mid, high, loudness. */
+    val frameValues: Int get() = barCount + 4
+
+    /**
+     * When set, levels are divided by these fixed song-wide peaks (bars, bass, mid, high, loudness) instead of the
+     * adaptive auto-gain. Used for "Whole song" level scaling of an analyzed file.
+     */
+    var fixedPeaks: FloatArray? = null
+
+    /** Call once per drawn frame with live audio. [dt] is seconds since the previous call. */
     fun update(feed: AudioFeed, dt: Float) {
+        val playing = measure(feed)
+        process(playing, dt)
+    }
+
+    /**
+     * Call once per drawn frame with values from a song analysis ([frame] as written by [measureInto]).
+     * [playing] false makes everything fall back to rest, just like silence.
+     */
+    fun updateFromFrame(frame: FloatArray, playing: Boolean, dt: Float) {
+        if (playing) {
+            for (i in 0 until barCount) barLevel[i] = frame[i]
+            levBass = frame[barCount]
+            levMid = frame[barCount + 1]
+            levHigh = frame[barCount + 2]
+            levLoud = frame[barCount + 3]
+        }
+        process(playing, dt)
+    }
+
+    /** Measures one window of [feed] and copies the un-gained levels into [dest] (for song analysis). */
+    fun measureInto(feed: AudioFeed, dest: FloatArray): Boolean {
+        val ok = measure(feed)
+        for (i in 0 until barCount) dest[i] = if (ok) barLevel[i] else 0f
+        dest[barCount] = if (ok) levBass else 0f
+        dest[barCount + 1] = if (ok) levMid else 0f
+        dest[barCount + 2] = if (ok) levHigh else 0f
+        dest[barCount + 3] = if (ok) levLoud else 0f
+        return ok
+    }
+
+    /** FFT + levels of the newest window. Returns false when nothing is playing. */
+    private fun measure(feed: AudioFeed): Boolean {
         val rate = feed.sampleRate
         if (rate > 0 && rate != configuredRate) configure(rate)
         val playing = feed.readWindow(samples) // fills zeros when not playing
+        if (!playing || configuredRate <= 0) return false
 
+        // --- Loudness: RMS of the most recent samples (time domain) ---
+        val n = AnalyzerConfig.LOUDNESS_WINDOW
+        var sum = 0f
+        for (i in size - n until size) sum += samples[i] * samples[i]
+        val rmsDb = 20f * log10(sqrt(sum / n) + 1e-7f)
+        levLoud = ((rmsDb + 50f) / 45f).coerceIn(0f, 1f)
+
+        // --- Spectrum: Hann window + FFT, scaled so a full-scale sine reads 1.0 ---
+        for (i in 0 until size) {
+            re[i] = samples[i] * window[i]
+            im[i] = 0f
+        }
+        fft.transform(re, im)
+        val norm = 4f / size
+        for (k in 0..half) mag[k] = sqrt(re[k] * re[k] + im[k] * im[k]) * norm
+
+        // --- Log-spaced bars ---
+        for (i in 0 until barCount) {
+            val lo = barLoBin[i]
+            val hi = barHiBin[i]
+            val m: Float
+            if (hi - lo < 1.5f) {
+                // Band narrower than one FFT bin: interpolate at its centre.
+                val c = (lo + hi) / 2f
+                val k = c.toInt().coerceIn(0, half - 1)
+                val f = c - k
+                m = mag[k] * (1f - f) + mag[k + 1] * f
+            } else {
+                val a = max(1, ceil(lo).toInt())
+                val b = min(half, floor(hi).toInt())
+                var s = 0f
+                var cnt = 0
+                for (k in a..b) { s += mag[k] * mag[k]; cnt++ }
+                m = if (cnt > 0) sqrt(s / cnt) else 0f
+            }
+            val db = 20f * log10(m + 1e-7f) + barTilt[i]
+            barLevel[i] = ((db - AnalyzerConfig.DB_FLOOR) / AnalyzerConfig.DB_RANGE).coerceIn(0f, 1f)
+        }
+
+        // --- Three broad regions ---
+        levBass = bandLevel(bassA, bassB)
+        levMid = bandLevel(midA, midB)
+        levHigh = bandLevel(highA, highB)
+        return true
+    }
+
+    /** Auto-gain (or fixed song peaks), contrast, smoothing and beat detection for the current levels. */
+    private fun process(playing: Boolean, dt: Float) {
         var tBass = 0f
         var tMid = 0f
         var tHigh = 0f
@@ -153,61 +249,18 @@ class AudioAnalyzer {
         var bassForBeat = 0f
         barTarget.fill(0f)
 
-        if (playing && configuredRate > 0) {
-            // --- Loudness: RMS of the most recent samples (time domain) ---
-            val n = AnalyzerConfig.LOUDNESS_WINDOW
-            var sum = 0f
-            for (i in size - n until size) sum += samples[i] * samples[i]
-            val rmsDb = 20f * log10(sqrt(sum / n) + 1e-7f)
-            val loudRaw = ((rmsDb + 50f) / 45f).coerceIn(0f, 1f)
-            tLoud = (loudRaw / loudGain.update(loudRaw, dt)).coerceIn(0f, 1f)
-
-            // --- Spectrum: Hann window + FFT, scaled so a full-scale sine reads 1.0 ---
-            for (i in 0 until size) {
-                re[i] = samples[i] * window[i]
-                im[i] = 0f
-            }
-            fft.transform(re, im)
-            val norm = 4f / size
-            for (k in 0..half) mag[k] = sqrt(re[k] * re[k] + im[k] * im[k]) * norm
-
-            // --- Log-spaced bars ---
+        if (playing) {
+            val fixed = fixedPeaks
             var frameMax = 0f
-            for (i in 0 until barCount) {
-                val lo = barLoBin[i]
-                val hi = barHiBin[i]
-                val m: Float
-                if (hi - lo < 1.5f) {
-                    // Band narrower than one FFT bin: interpolate at its centre.
-                    val c = (lo + hi) / 2f
-                    val k = c.toInt().coerceIn(0, half - 1)
-                    val f = c - k
-                    m = mag[k] * (1f - f) + mag[k + 1] * f
-                } else {
-                    val a = max(1, ceil(lo).toInt())
-                    val b = min(half, floor(hi).toInt())
-                    var s = 0f
-                    var cnt = 0
-                    for (k in a..b) { s += mag[k] * mag[k]; cnt++ }
-                    m = if (cnt > 0) sqrt(s / cnt) else 0f
-                }
-                val db = 20f * log10(m + 1e-7f) + barTilt[i]
-                val level = ((db - AnalyzerConfig.DB_FLOOR) / AnalyzerConfig.DB_RANGE).coerceIn(0f, 1f)
-                barLevel[i] = level
-                if (level > frameMax) frameMax = level
-            }
-            val peak = barGain.update(frameMax, dt)
+            for (i in 0 until barCount) if (barLevel[i] > frameMax) frameMax = barLevel[i]
+            val peak = if (fixed != null) max(fixed[0], 0.05f) else barGain.update(frameMax, dt)
             for (i in 0 until barCount) {
                 barTarget[i] = (barLevel[i] / peak).coerceIn(0f, 1f).pow(AnalyzerConfig.CONTRAST)
             }
-
-            // --- Three broad regions ---
-            val b = bandLevel(bassA, bassB)
-            val m = bandLevel(midA, midB)
-            val h = bandLevel(highA, highB)
-            tBass = (b / bassGain.update(b, dt)).coerceIn(0f, 1f)
-            tMid = (m / midGain.update(m, dt)).coerceIn(0f, 1f)
-            tHigh = (h / highGain.update(h, dt)).coerceIn(0f, 1f)
+            tBass = (levBass / (if (fixed != null) max(fixed[1], 0.05f) else bassGain.update(levBass, dt))).coerceIn(0f, 1f)
+            tMid = (levMid / (if (fixed != null) max(fixed[2], 0.05f) else midGain.update(levMid, dt))).coerceIn(0f, 1f)
+            tHigh = (levHigh / (if (fixed != null) max(fixed[3], 0.05f) else highGain.update(levHigh, dt))).coerceIn(0f, 1f)
+            tLoud = (levLoud / (if (fixed != null) max(fixed[4], 0.05f) else loudGain.update(levLoud, dt))).coerceIn(0f, 1f)
 
             // Beat detection keeps using the plain bass level, so the contrast slider doesn't change it.
             bassForBeat = tBass

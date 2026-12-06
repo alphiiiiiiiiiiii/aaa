@@ -1,4 +1,4 @@
-# Music Visualizer — Milestone 6
+# Music Visualizer — Milestone 7
 
 Open an audio file OR capture audio from other apps, and watch 48 frequency bars react. Also shows Bass / Mid / High / Loudness meters.
 Tap the visualizer to hide or show the controls.
@@ -25,3 +25,8 @@ loudness, bass, mid or high. "Edit on screen" lets you drag stars, box corners, 
 "App UI" objects rebuild any app's interface and make every piece react to music: a frame with an optional reference
 screenshot, and elements (35 built-in vector icons, circles, boxes, lines, text, pieces cut from the screenshot, or
 your own images). "+ Samsung Notes toolbar" adds a ready-made template. New "Contrast" slider in Audio levels.
+
+## Milestone 7
+Opened audio files are analyzed once in the background (cached), then the visuals are read from that analysis:
+exact, repeatable and seekable. Seek bar, skip ±10 s, loop, visual timing offset, and "Whole song" level scaling.
+Live capture of other apps still works as before.

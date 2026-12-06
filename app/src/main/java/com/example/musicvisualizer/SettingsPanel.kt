@@ -193,6 +193,40 @@ private fun AccentCard(
     }
 }
 
+/** Seek bar, skip buttons and the song-analysis status. */
+@Composable
+private fun SeekBlock(vm: VisualizerViewModel) {
+    val dur = vm.durationMs
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    if (dur > 0) {
+        val shown = dragging ?: (vm.positionMs.toFloat() / dur).coerceIn(0f, 1f)
+        Slider(
+            value = shown,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                dragging?.let { vm.seekTo((it * dur).toLong()) }
+                dragging = null
+            }
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${formatTime((shown * dur).toLong())} / ${formatTime(dur)}",
+                color = LABEL, fontSize = 12.sp, modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { vm.skip(-10_000L) }) { Text("−10 s") }
+            TextButton(onClick = { vm.skip(10_000L) }) { Text("+10 s") }
+        }
+    }
+    val p = vm.analysisProgress
+    val note = when {
+        vm.analysisFailed -> "Couldn't analyze this file, so it is visualized live (still works, just not seek-exact)."
+        p != null && p < 1f -> "Analyzing the song… ${(p * 100).roundToInt()}% (visuals are live until it's done)"
+        vm.analysisReady -> "Song analyzed: visuals are exact and repeatable."
+        else -> null
+    }
+    if (note != null) Text(note, color = SUBTLE, fontSize = 11.sp)
+}
+
 @Composable
 private fun SourceBlock(vm: VisualizerViewModel, onOpenFile: () -> Unit, onToggleCapture: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -205,6 +239,8 @@ private fun SourceBlock(vm: VisualizerViewModel, onOpenFile: () -> Unit, onToggl
     Button(onClick = onToggleCapture) {
         Text(if (vm.capturing) "Stop capturing other apps" else "Capture other apps")
     }
+    if (vm.fileName != null && !vm.capturing) SeekBlock(vm)
+    Registry.playback.forEach { ParamControl(it, vm.scene.background, vm, {}) }
     val status = vm.errorText
         ?: vm.captureNote
         ?: vm.fileName?.let { "$it   ${formatTime(vm.positionMs)} / ${formatTime(vm.durationMs)}" }
