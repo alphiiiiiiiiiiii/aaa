@@ -291,7 +291,7 @@ object Registry {
             "el.follow", "Reacts to",
             listOf("Nothing (still)", "Loudness", "Bass", "Mid", "High", "Chosen frequency"), 1
         ),
-        Param.Num("el.freq", "Chosen frequency (0 = deepest bass, 100 = highest treble)", 0f, 100f, 50f, "%"),
+        Param.Num("el.freq", "Frequency (0 = bass, 100 = treble)", 0f, 100f, 50f, "%"),
         Param.Num("el.pulse", "Grow", 0f, 2f, 0.3f, "×", 2),
         Param.Num("el.bounce", "Jump up", 0f, 200f, 0f, "% of size"),
         Param.Num("el.wiggle", "Tilt", -90f, 90f, 0f, "°"),
@@ -301,6 +301,12 @@ object Registry {
         Param.ColorPick("el.glowColor", "Glow color", 0xFF4DA3FF.toInt()),
         Param.Toggle("el.activeOn", "Change color when loud", false),
         Param.ColorPick("el.activeColor", "Loud color", 0xFF4DA3FF.toInt()),
+    )
+
+    /** Auto-split options, shown in the App UI "Screenshot" tab. */
+    val uiTools: List<Param> = listOf(
+        Param.Num("ui.splitDetail", "Detail (finds fainter parts)", 0f, 100f, 50f),
+        Param.Num("ui.splitJoin", "Join nearby parts", 0f, 100f, 20f),
     )
 
     /** Settings kept but never shown as controls. */
@@ -326,7 +332,7 @@ object Registry {
     )
 
     val byKey: Map<String, Param> by lazy {
-        ((global + modes.values.flatten()).flatMap { it.params } + perBarPosition + perBar + levels + playback + perElement + hidden).associateBy { it.key }
+        ((global + modes.values.flatten()).flatMap { it.params } + perBarPosition + perBar + levels + playback + perElement + uiTools + hidden).associateBy { it.key }
     }
 
     /** "fb.color#3" -> the "fb.color" setting. */

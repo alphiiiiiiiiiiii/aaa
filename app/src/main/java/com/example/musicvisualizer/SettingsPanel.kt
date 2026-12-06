@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,8 +45,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -53,8 +56,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private val LABEL = Color.White
@@ -101,7 +109,7 @@ fun PanelBody(
     val sel = scene.selected
     if (sel != null) {
         val s = sel.settings
-        Registry.modes.getValue(s.mode).forEachIndexed { index, section ->
+        if (s.mode != Mode.UI) Registry.modes.getValue(s.mode).forEachIndexed { index, section ->
             if (section.isShown(s)) {
                 AccentCard(
                     ACCENTS[index % ACCENTS.size],
@@ -118,23 +126,7 @@ fun PanelBody(
                 SingleBar(vm, s, onPickImage, onEditOnScreen)
             }
         }
-        if (s.mode == Mode.UI) {
-            AccentCard(Color(0xFF26A69A), "${sel.name}: tools & tips", "${sel.id}-uitools", false) {
-                Text(
-                    "To build any app's UI: put a screenshot in \"Reference screenshot\", press the button below, " +
-                        "then add elements on top. Use built-in icons, shapes and text, or a \"Piece of screenshot\" " +
-                        "to make a part of the screenshot itself move. Your own PNGs work in every element.",
-                    color = SUBTLE, fontSize = 11.sp
-                )
-                Button(onClick = { vm.matchFrameToScreenshot() }, enabled = s.image("ui.ref") != null) {
-                    Text("Make the frame match the screenshot's shape")
-                }
-                Button(onClick = onEditOnScreen) { Text("Edit on screen") }
-            }
-            AccentCard(Color(0xFFEC407A), "${sel.name}: single element", "${sel.id}-element", true) {
-                SingleElement(vm, s, onPickImage)
-            }
-        }
+        if (s.mode == Mode.UI) AppUiPanel(vm, sel, onPickImage, onEditOnScreen)
     }
 
     Registry.global.forEach { section ->
@@ -308,67 +300,267 @@ private fun SingleBar(
     }
 }
 
-/** Adding, choosing and customizing the elements of an App UI. */
+// ------------------------------------------------------------------ App UI (compact, tabbed)
+
+private val UI_SETUP_TABS = listOf("Screenshot", "Frame", "Fill", "Response")
+private val ELEMENT_TABS = listOf("Look", "Place", "React")
+private val ADD_LABELS = listOf("Icon", "Circle", "Box", "Line", "Text", "Piece")
+
+/** Which tab each element setting lives in: 0 = Look, 1 = Place, 2 = React. */
+private fun elementTab(key: String): Int = when (key) {
+    "el.x", "el.y", "el.size", "el.h", "el.rot", "el.cropL", "el.cropT", "el.cropR", "el.cropB" -> 1
+    "el.follow", "el.freq", "el.pulse", "el.bounce", "el.wiggle", "el.fade", "el.beat",
+    "el.glow", "el.glowColor", "el.activeOn", "el.activeColor" -> 2
+    else -> 0
+}
+
+/** The whole App UI editor in two cards: setup (tabs) and elements (preview strip + tabs). */
 @Composable
-private fun SingleElement(vm: VisualizerViewModel, s: Settings, onPickImage: (String) -> Unit) {
-    val n = s.num("ui.count").roundToInt().coerceIn(0, MAX_ELEMENTS)
-    Text("Add:", color = SUBTLE, fontSize = 11.sp)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Registry.elementKinds.forEachIndexed { kind, name ->
-            Button(onClick = { vm.addElement(kind) }) { Text("+ $name", fontSize = 12.sp) }
+private fun AppUiPanel(vm: VisualizerViewModel, sel: SceneObject, onPickImage: (String) -> Unit, onEditOnScreen: () -> Unit) {
+    val s = sel.settings
+    val sections = Registry.modes.getValue(Mode.UI)
+    ImageStore.version.intValue
+    val ref = ImageStore.get(s.image("ui.ref"))
+
+    AccentCard(Color(0xFF26A69A), "${sel.name}: setup", "${sel.id}-uisetup", true) {
+        var tab by rememberSaveable("${sel.id}-setuptab") { mutableStateOf(0) }
+        TabChips(UI_SETUP_TABS, tab, Color(0xFF26A69A)) { tab = it }
+        when (tab) {
+            0 -> {
+                sections[1].params.forEach { ParamControl(it, s, vm, onPickImage, compact = true) }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallButton("Auto-split into pieces", enabled = ref != null && !vm.splitting) { vm.autoSplitScreenshot() }
+                    SmallButton("Match frame shape", enabled = ref != null) { vm.matchFrameToScreenshot() }
+                }
+                Registry.uiTools.forEach { ParamControl(it, s, vm, onPickImage, compact = true) }
+                Text(
+                    vm.splitNote ?: "Auto-split finds every icon, dot and word in the screenshot and makes each a " +
+                        "reacting piece. Run it again after changing Detail or Join; it replaces the old pieces.",
+                    color = SUBTLE, fontSize = 11.sp
+                )
+            }
+            1 -> sections[0].params.forEach { ParamControl(it, s, vm, onPickImage, compact = true) }
+            2 -> sections[2].params.forEach { ParamControl(it, s, vm, onPickImage, compact = true) }
+            else -> sections[3].params.forEach { ParamControl(it, s, vm, onPickImage, compact = true) }
         }
     }
+
+    AccentCard(Color(0xFFEC407A), "${sel.name}: elements", "${sel.id}-elements", true) {
+        ElementsEditor(vm, sel, ref, onPickImage, onEditOnScreen)
+    }
+}
+
+@Composable
+private fun ElementsEditor(
+    vm: VisualizerViewModel, sel: SceneObject, ref: ImageBitmap?,
+    onPickImage: (String) -> Unit, onEditOnScreen: () -> Unit
+) {
+    val s = sel.settings
+    val n = s.num("ui.count").roundToInt().coerceIn(0, MAX_ELEMENTS)
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Add", color = SUBTLE, fontSize = 11.sp)
+        ADD_LABELS.forEachIndexed { kind, label -> SmallButton("+ $label") { vm.addElement(kind) } }
+    }
     if (n == 0) {
-        Text("No elements yet.", color = SUBTLE, fontSize = 12.sp)
+        Text(
+            "No elements yet. Add one above, or use Auto-split in the setup card's Screenshot tab.",
+            color = SUBTLE, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)
+        )
         return
     }
     val i = vm.selectedBar.coerceIn(0, n - 1)
     fun k(name: String) = BarLayout.key(name, i)
     val kind = s.choice(k("el.kind"))
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { vm.selectElement(i - 1) }, enabled = i > 0) { Text("◀") }
-        Text(
-            "Element ${i + 1} of $n: ${Registry.elementKinds.getOrElse(kind) { "?" }}" +
-                (if (kind == 0) " (${IconLib.names.getOrElse(s.choice(k("el.icon"))) { "?" }})" else ""),
-            color = LABEL, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
-        )
-        TextButton(onClick = { vm.selectElement(i + 1) }, enabled = i < n - 1) { Text("▶") }
+    // Preview strip: tap to choose an element.
+    LazyRow(
+        Modifier
+            .fillMaxWidth()
+            .height(70.dp)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        items(n) { idx -> ElementThumb(s, idx, ref, idx == i) { vm.selectElement(idx) } }
     }
-    if (n > 1) {
-        NumControl(Param.Num("ui.element", "Element number", 1f, n.toFloat(), 1f), (i + 1).toFloat()) {
-            vm.selectElement(it.roundToInt() - 1)
-        }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SmallButton("Duplicate") { vm.duplicateElement(i) }
+        SmallButton("◀ Back", enabled = i > 0) { vm.moveElement(i, -1) }
+        SmallButton("Front ▶", enabled = i < n - 1) { vm.moveElement(i, 1) }
+        SmallButton("Edit on screen") { onEditOnScreen() }
+        SmallButton("Delete", danger = true) { vm.deleteElement(i) }
     }
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        TextButton(onClick = { vm.duplicateElement(i) }) { Text("Duplicate") }
-        TextButton(onClick = { vm.moveElement(i, 1) }, enabled = i < n - 1) { Text("Bring forward") }
-        TextButton(onClick = { vm.moveElement(i, -1) }, enabled = i > 0) { Text("Send back") }
-        TextButton(onClick = { vm.deleteElement(i) }) { Text("Delete", color = Color(0xFFFF8A80)) }
-    }
-    if (kind == 5) {
-        Text(
-            "A piece stays where it is in the screenshot and reacts there. Set its edges below " +
-                "(in % of the screenshot). Needs a reference screenshot.",
-            color = SUBTLE, fontSize = 11.sp
-        )
-    }
+    Text(
+        "${i + 1} of $n · " + Registry.elementKinds.getOrElse(kind) { "?" } +
+            (if (kind == 0) ": " + IconLib.names.getOrElse(s.choice(k("el.icon"))) { "?" } else "") +
+            (if (kind == 5) " · in edit mode drag it to move the cut-out, drag its corners to resize" else ""),
+        color = LABEL, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)
+    )
+
+    var tab by rememberSaveable("${sel.id}-eltab") { mutableStateOf(0) }
+    TabChips(ELEMENT_TABS, tab, Color(0xFFEC407A)) { tab = it }
     Registry.perElement.forEach { p ->
+        if (elementTab(p.key) != tab) return@forEach
         val shown = when (p.key) {
             "el.icon", "el.stroke" -> kind == 0
             "el.text", "el.bold" -> kind == 4
             "el.cropL", "el.cropT", "el.cropR", "el.cropB", "el.cover" -> kind == 5
             "el.coverColor" -> kind == 5 && s.flag(k("el.cover"))
-            "el.image", "el.tint", "el.color", "el.x", "el.y", "el.size" -> kind != 5
+            "el.image", "el.tint", "el.color", "el.x", "el.y", "el.size", "el.activeOn" -> kind != 5
             "el.h" -> kind == 2 || kind == 3 || kind == 4
             "el.corner" -> kind == 2
             "el.freq" -> s.choice(k("el.follow")) == 5
             "el.glowColor" -> s.num(k("el.glow")) > 0f
-            "el.activeColor" -> s.flag(k("el.activeOn"))
-            "el.activeOn" -> kind != 5
+            "el.activeColor" -> s.flag(k("el.activeOn")) && kind != 5
             else -> true
         }
-        if (shown) ParamControl(p, s, vm, onPickImage, k(p.key))
+        if (!shown) return@forEach
+        if (p.key == "el.icon") {
+            IconGrid(s.choice(k("el.icon"))) { vm.setNum(k("el.icon"), it.toFloat()) }
+        } else {
+            ParamControl(p, s, vm, onPickImage, k(p.key), compact = true)
+        }
+    }
+}
+
+/** A small preview of element [i] for the strip. */
+@Composable
+private fun ElementThumb(s: Settings, i: Int, ref: ImageBitmap?, selected: Boolean, onClick: () -> Unit) {
+    fun k(name: String) = BarLayout.key(name, i)
+    val kind = s.choice(k("el.kind"))
+    ImageStore.version.intValue
+    val own = ImageStore.get(s.image(k("el.image")))
+    val color = Color(s.color(k("el.color")))
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFFEDEDED))
+                .border(if (selected) 3.dp else 1.dp, if (selected) Color(0xFFFFD54F) else Color(0x55FFFFFF), RoundedCornerShape(8.dp))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            if (kind == 4 && own == null) {
+                Text(s.text(k("el.text")).take(4), color = color, fontSize = 12.sp, maxLines = 1)
+            } else {
+                Canvas(Modifier.fillMaxSize().padding(6.dp)) {
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    val img = if (kind == 5) ref else own
+                    if (img != null) {
+                        var sx = 0
+                        var sy = 0
+                        var sw = img.width
+                        var sh = img.height
+                        if (kind == 5) {
+                            val l = min(s.num(k("el.cropL")), s.num(k("el.cropR"))) / 100f
+                            val r = max(s.num(k("el.cropL")), s.num(k("el.cropR"))) / 100f
+                            val t = min(s.num(k("el.cropT")), s.num(k("el.cropB"))) / 100f
+                            val b = max(s.num(k("el.cropT")), s.num(k("el.cropB"))) / 100f
+                            sx = (img.width * l).roundToInt().coerceIn(0, img.width - 1)
+                            sy = (img.height * t).roundToInt().coerceIn(0, img.height - 1)
+                            sw = (img.width * (r - l)).roundToInt().coerceIn(1, img.width - sx)
+                            sh = (img.height * (b - t)).roundToInt().coerceIn(1, img.height - sy)
+                        }
+                        val scale = min(size.width / sw, size.height / sh)
+                        val dw = (sw * scale).roundToInt().coerceAtLeast(1)
+                        val dh = (sh * scale).roundToInt().coerceAtLeast(1)
+                        drawImage(
+                            img, IntOffset(sx, sy), IntSize(sw, sh),
+                            IntOffset(((size.width - dw) / 2f).roundToInt(), ((size.height - dh) / 2f).roundToInt()), IntSize(dw, dh)
+                        )
+                    } else {
+                        val d = min(size.width, size.height)
+                        when (kind) {
+                            0 -> IconLib.draw(this, s.choice(k("el.icon")), c, d, color, s.num(k("el.stroke")))
+                            1 -> drawCircle(color, d * 0.4f, c)
+                            2 -> drawRoundRect(color, Offset(c.x - d * 0.45f, c.y - d * 0.25f), Size(d * 0.9f, d * 0.5f), CornerRadius(d * 0.1f))
+                            3 -> drawLine(color, Offset(c.x - d * 0.45f, c.y), Offset(c.x + d * 0.45f, c.y), strokeWidth = d * 0.1f)
+                            else -> drawCircle(color, d * 0.2f, c)
+                        }
+                    }
+                }
+            }
+        }
+        Text("${i + 1}", color = SUBTLE, fontSize = 9.sp)
+    }
+}
+
+/** Every built-in icon as a tappable preview. */
+@Composable
+private fun IconGrid(selected: Int, onPick: (Int) -> Unit) {
+    Text("Icon: ${IconLib.names.getOrElse(selected) { "?" }}", color = LABEL, fontSize = 11.sp)
+    IconLib.names.indices.chunked(7).forEach { row ->
+        Row(Modifier.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            row.forEach { idx ->
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (idx == selected) Color(0xFFFFD54F) else Color(0x22FFFFFF))
+                        .clickable { onPick(idx) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(Modifier.size(26.dp)) {
+                        IconLib.draw(
+                            this, idx, Offset(size.width / 2f, size.height / 2f), size.width,
+                            if (idx == selected) Color.Black else Color.White, 8f
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A row of tabs; the chosen one is filled with [accent]. */
+@Composable
+private fun TabChips(labels: List<String>, selected: Int, accent: Color, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x22FFFFFF))
+    ) {
+        labels.forEachIndexed { i, label ->
+            Box(
+                Modifier
+                    .weight(1f)
+                    .background(if (i == selected) accent.copy(alpha = 0.85f) else Color.Transparent)
+                    .clickable { onSelect(i) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label, color = LABEL, fontSize = 12.sp,
+                    fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/** A small rounded text button, so rows of actions fit without wrapping. */
+@Composable
+private fun SmallButton(label: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                when {
+                    !enabled -> Color(0x14FFFFFF)
+                    danger -> Color(0x55FF5252)
+                    else -> Color(0x3390CAF9)
+                }
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(label, color = if (enabled) LABEL else Color(0xFF777780), fontSize = 12.sp, maxLines = 1)
     }
 }
 
@@ -429,12 +621,17 @@ private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit) {
 /** One control. [key] is normally the setting's own key; for a single bar it is e.g. "fb.color#3". */
 @Composable
 private fun ParamControl(
-    p: Param, s: Settings, vm: VisualizerViewModel, onPickImage: (String) -> Unit, key: String = p.key
+    p: Param, s: Settings, vm: VisualizerViewModel, onPickImage: (String) -> Unit, key: String = p.key,
+    compact: Boolean = false
 ) {
     when (p) {
-        is Param.Num -> NumControl(p, s.num(key)) { vm.setNum(key, it) }
+        is Param.Num -> if (compact) CompactNum(p, s.num(key)) { vm.setNum(key, it) } else NumControl(p, s.num(key)) { vm.setNum(key, it) }
+        is Param.Choice -> if (compact) {
+            CompactChoice(p, s.choice(key)) { vm.setNum(key, it.toFloat()) }
+        } else {
+            ChoiceControl(p, s.choice(key)) { vm.setNum(key, it.toFloat()) }
+        }
         is Param.Toggle -> ToggleControl(p.label, s.flag(key)) { vm.setNum(key, if (it) 1f else 0f) }
-        is Param.Choice -> ChoiceControl(p, s.choice(key)) { vm.setNum(key, it.toFloat()) }
         is Param.ColorPick -> ColorControl(p, key, s.color(key)) { vm.setColor(key, it) }
         is Param.ImageSlot -> ImageControl(p, key, s.image(key), onPickImage) { vm.clearImage(key) }
         is Param.TextInput -> TextControl(p.label, s.text(key)) { vm.setText(key, it) }
@@ -459,6 +656,39 @@ private fun TextControl(label: String, value: String, onChange: (String) -> Unit
     }
 }
 
+/** One-line version of [NumControl]: label, slider and typed number side by side. */
+@Composable
+private fun CompactNum(p: Param.Num, value: Float, onChange: (Float) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.width(92.dp)) {
+            Text(p.label, color = LABEL, fontSize = 11.sp, lineHeight = 12.sp, maxLines = 2)
+            if (p.unit.isNotBlank()) Text(p.unit.trim(), color = SUBTLE, fontSize = 9.sp, maxLines = 1)
+        }
+        Slider(
+            value = value.coerceIn(p.min, p.max),
+            onValueChange = onChange,
+            valueRange = p.min..p.max,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 4.dp)
+        )
+        NumberField(p, value, onChange, 62.dp)
+    }
+}
+
+/** One-line version of [ChoiceControl]: label on the left, options scroll on the right. */
+@Composable
+private fun CompactChoice(p: Param.Choice, value: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(p.label, color = LABEL, fontSize = 11.sp, lineHeight = 12.sp, maxLines = 2, modifier = Modifier.width(92.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            p.options.forEachIndexed { i, option ->
+                FilterChip(selected = value == i, onClick = { onChange(i) }, label = { Text(option, fontSize = 11.sp) })
+            }
+        }
+    }
+}
+
 /** A slider plus a box where an exact number can be typed. */
 @Composable
 private fun NumControl(p: Param.Num, value: Float, onChange: (Float) -> Unit) {
@@ -479,7 +709,7 @@ private fun NumControl(p: Param.Num, value: Float, onChange: (Float) -> Unit) {
 }
 
 @Composable
-private fun NumberField(p: Param.Num, value: Float, onCommit: (Float) -> Unit) {
+private fun NumberField(p: Param.Num, value: Float, onCommit: (Float) -> Unit, width: Dp = 76.dp) {
     val focus = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
@@ -506,7 +736,7 @@ private fun NumberField(p: Param.Num, value: Float, onCommit: (Float) -> Unit) {
             focus.clearFocus()
         }),
         modifier = Modifier
-            .width(76.dp)
+            .width(width)
             .background(Color(0x33FFFFFF), RoundedCornerShape(6.dp))
             .padding(horizontal = 8.dp, vertical = 5.dp)
             .onFocusChanged { state ->

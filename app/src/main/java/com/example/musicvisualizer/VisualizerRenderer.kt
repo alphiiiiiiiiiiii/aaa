@@ -85,6 +85,7 @@ sealed class Hit {
     data class FreeBar(override val id: Int, val bar: Int) : Hit()
     data class UiElement(override val id: Int, val element: Int) : Hit()
     data class UiFrame(override val id: Int) : Hit()
+    data class PieceCorner(override val id: Int, val element: Int, val corner: Int) : Hit()
 }
 
 /** Where an App UI frame is on screen, in pixels. [rot] is in degrees around the centre. */
@@ -731,10 +732,20 @@ class VisualizerRenderer {
             for (i in 0 until uiCount(s)) {
                 val (c, half) = elementBox(s, i, f)
                 if (i == selectedElement) {
+                    val piece = s.choice(BarLayout.key("el.kind", i)) == 5
+                    val m = if (piece) 0f else 4f
                     drawRect(
-                        selectedTint, Offset(c.x - half.width - 4f, c.y - half.height - 4f),
-                        Size(half.width * 2f + 8f, half.height * 2f + 8f), style = Stroke(width = 3f)
+                        selectedTint, Offset(c.x - half.width - m, c.y - half.height - m),
+                        Size(half.width * 2f + 2 * m, half.height * 2f + 2 * m), style = Stroke(width = 3f)
                     )
+                    if (piece) {
+                        // corner handles: drag them to resize the cut-out box
+                        val r = touchRadius * 0.22f
+                        handle(Offset(c.x - half.width, c.y - half.height), r, selectedTint)
+                        handle(Offset(c.x + half.width, c.y - half.height), r, selectedTint)
+                        handle(Offset(c.x + half.width, c.y + half.height), r, selectedTint)
+                        handle(Offset(c.x - half.width, c.y + half.height), r, selectedTint)
+                    }
                 } else {
                     drawCircle(handleRing.copy(alpha = 0.7f), radius = touchRadius * 0.12f + 2f, center = c)
                     drawCircle(handleFill.copy(alpha = 0.8f), radius = touchRadius * 0.12f, center = c)
@@ -886,8 +897,28 @@ class VisualizerRenderer {
      * checking the selected object first and then from front to back. Only the selected box can be grabbed by
      * its inside, so a big box never hides the objects behind it.
      */
-    fun hitTest(scene: Scene, x: Float, y: Float): Hit? {
+    fun hitTest(scene: Scene, x: Float, y: Float, selectedElement: Int = -1): Hit? {
         val f = Offset(x, y)
+        // The corners of the selected screenshot piece come first, so its cut-out box can be resized.
+        val chosen = scene.selected
+        if (chosen != null && chosen.visible && chosen.settings.mode == Mode.UI && selectedElement in 0 until uiCount(chosen.settings) &&
+            chosen.settings.choice(BarLayout.key("el.kind", selectedElement)) == 5
+        ) {
+            val g = uiFrame(chosen.settings)
+            val q = g.unrotate(f)
+            val (c, half) = elementBox(chosen.settings, selectedElement, g)
+            val corners = listOf(
+                Offset(c.x - half.width, c.y - half.height), Offset(c.x + half.width, c.y - half.height),
+                Offset(c.x + half.width, c.y + half.height), Offset(c.x - half.width, c.y + half.height)
+            )
+            var best = -1
+            var bestD = touchRadius
+            corners.forEachIndexed { k, p ->
+                val d = (p - q).getDistance()
+                if (d <= bestD) { bestD = d; best = k }
+            }
+            if (best >= 0) return Hit.PieceCorner(chosen.id, selectedElement, best)
+        }
         val shown = scene.objects.filter { it.visible }
         val order = shown.filter { it.id == scene.selectedId } + shown.filter { it.id != scene.selectedId }.reversed()
         for (ob in order) {

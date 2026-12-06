@@ -17,7 +17,9 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.asAndroidBitmap
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
@@ -191,10 +193,7 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
     fun addFreeBars() = add(Mode.BARS, "Free bars", mapOf("bars.layout" to 1f, "bars.count" to 12f))
 
     /** An empty App UI with one icon in the middle, ready for a screenshot and more elements. */
-    fun addAppUi() = add(
-        Mode.UI, "App UI",
-        mapOf("ui.count" to 1f, "ui.aspect" to 20f, "ui.width" to 80f, "el.size#0" to 6f)
-    )
+    fun addAppUi() = add(Mode.UI, "App UI", mapOf("ui.count" to 0f, "ui.aspect" to 20f, "ui.width" to 80f))
 
     fun addSamsungNotes() = addSettings("Samsung Notes", UiTemplates.samsungNotes())
 
@@ -265,6 +264,91 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
         selectedBar = j
     }
 
+    // ---- Auto-split: turn every separate part of the screenshot into a reacting piece ----
+
+    var splitting by mutableStateOf(false)
+        private set
+    var splitNote by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Finds the icons, dots and words in the reference screenshot and makes one "Piece of screenshot" for each.
+     * Earlier pieces are replaced; other elements (icons, shapes, text) are kept.
+     */
+    fun autoSplitScreenshot() {
+        val sel = scene.selected ?: return
+        val s = sel.settings
+        val img = ImageStore.get(s.image("ui.ref"))
+        if (img == null) { splitNote = "Choose a screenshot first."; return }
+        val bmp = img.asAndroidBitmap()
+        val w = bmp.width
+        val h = bmp.height
+        val px = IntArray(w * h)
+        try {
+            bmp.getPixels(px, 0, w, 0, 0, w, h)
+        } catch (e: Exception) {
+            splitNote = "Couldn't read the screenshot's pixels."
+            return
+        }
+        val detail = s.num("ui.splitDetail")
+        val join = s.num("ui.splitJoin")
+        val id = sel.id
+        splitting = true
+        splitNote = "Looking for parts…"
+        viewModelScope.launch(Dispatchers.Default) {
+            val pieces = try { ScreenshotSplitter.split(px, w, h, detail, join) } catch (e: Throwable) { emptyList() }
+            withContext(Dispatchers.Main) {
+                splitting = false
+                applyPieces(id, pieces)
+            }
+        }
+    }
+
+    private fun applyPieces(id: Int, pieces: List<ScreenshotSplitter.Piece>) {
+        val ob = scene.objects.firstOrNull { it.id == id } ?: return
+        if (pieces.isEmpty()) {
+            splitNote = "No separate parts found. Try a higher Detail."
+            return
+        }
+        var s = ob.settings
+        // Drop earlier pieces and renumber the remaining elements.
+        val n = elementCount(s)
+        val keep = (0 until n).filter { s.choice(BarLayout.key("el.kind", it)) != 5 }
+        val newIndex = HashMap<Int, Int>()
+        keep.forEachIndexed { ni, oi -> newIndex[oi] = ni }
+        s = s.remapIndices { newIndex[it] }
+        val first = keep.size
+        val room = (MAX_ELEMENTS - first).coerceAtLeast(0)
+        val list = pieces.take(room)
+        // Bass on the left, treble on the right, like the Samsung template.
+        val rank = list.indices.sortedBy { list[it].centerX }
+        val freqOf = HashMap<Int, Float>()
+        rank.forEachIndexed { r, idx -> freqOf[idx] = if (list.size > 1) 3f + 92f * r / (list.size - 1) else 50f }
+        val nums = HashMap<String, Float>()
+        val colors = HashMap<String, Int>()
+        list.forEachIndexed { k, p ->
+            val i = first + k
+            fun key(name: String) = BarLayout.key(name, i)
+            nums[key("el.kind")] = 5f
+            nums[key("el.cropL")] = p.left
+            nums[key("el.cropT")] = p.top
+            nums[key("el.cropR")] = p.right
+            nums[key("el.cropB")] = p.bottom
+            nums[key("el.cover")] = 1f
+            nums[key("el.follow")] = 5f
+            nums[key("el.freq")] = freqOf[k] ?: 50f
+            nums[key("el.pulse")] = 0.3f
+            nums[key("el.beat")] = 0.15f
+            colors[key("el.coverColor")] = p.coverArgb
+        }
+        nums["ui.count"] = (first + list.size).toFloat()
+        s = s.withNums(nums).copy(colors = s.colors + colors)
+        val updated = s
+        changed(scene.copy(objects = scene.objects.map { if (it.id == id) it.copy(settings = updated) else it }))
+        selectedBar = first
+        splitNote = "Made ${list.size} reacting pieces, bass on the left to treble on the right."
+    }
+
     /** Makes the frame the same shape as the reference screenshot, so the screenshot isn't stretched. */
     fun matchFrameToScreenshot() {
         val s = scene.selected?.settings ?: return
@@ -304,12 +388,12 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A tap in edit mode selects what is under the finger. */
     fun tapAt(x: Float, y: Float) {
-        val hit = renderer.hitTest(scene, x, y) ?: return
+        val hit = renderer.hitTest(scene, x, y, selectedBar) ?: return
         selectHit(hit)
     }
 
     fun dragStart(x: Float, y: Float) {
-        val hit = renderer.hitTest(scene, x, y)
+        val hit = renderer.hitTest(scene, x, y, selectedBar)
         drag = hit
         if (hit != null) selectHit(hit)
     }
@@ -323,6 +407,7 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (hit is Hit.FreeBar) selectedBar = hit.bar
         if (hit is Hit.UiElement) selectedBar = hit.element
+        if (hit is Hit.PieceCorner) selectedBar = hit.element
     }
 
     /** Moves what was grabbed by a finger movement of ([dx], [dy]) pixels. */
@@ -362,11 +447,35 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
             }
             is Hit.UiElement -> {
                 val i = hit.element
-                if (s.choice(BarLayout.key("el.kind", i)) == 5) return // a screenshot piece stays where it is
                 val g = renderer.uiFrame(s)
                 val d = g.unrotateDelta(dx, dy)
-                move(BarLayout.key("el.x", i), s.num(BarLayout.key("el.x", i)), d.x / max(1f, g.w) * 100f)
-                move(BarLayout.key("el.y", i), s.num(BarLayout.key("el.y", i)), d.y / max(1f, g.h) * 100f)
+                if (s.choice(BarLayout.key("el.kind", i)) == 5) {
+                    // Dragging a piece moves the cut-out box over the screenshot (its size stays the same).
+                    val keys = listOf("el.cropL", "el.cropR", "el.cropT", "el.cropB").map { BarLayout.key(it, i) }
+                    var mx = d.x / max(1f, g.w) * 100f
+                    var my = d.y / max(1f, g.h) * 100f
+                    mx = mx.coerceIn(-min(s.num(keys[0]), s.num(keys[1])), 100f - max(s.num(keys[0]), s.num(keys[1])))
+                    my = my.coerceIn(-min(s.num(keys[2]), s.num(keys[3])), 100f - max(s.num(keys[2]), s.num(keys[3])))
+                    updates[keys[0]] = s.num(keys[0]) + mx
+                    updates[keys[1]] = s.num(keys[1]) + mx
+                    updates[keys[2]] = s.num(keys[2]) + my
+                    updates[keys[3]] = s.num(keys[3]) + my
+                } else {
+                    move(BarLayout.key("el.x", i), s.num(BarLayout.key("el.x", i)), d.x / max(1f, g.w) * 100f)
+                    move(BarLayout.key("el.y", i), s.num(BarLayout.key("el.y", i)), d.y / max(1f, g.h) * 100f)
+                }
+            }
+            is Hit.PieceCorner -> {
+                // Dragging a corner of a piece resizes its cut-out box.
+                val i = hit.element
+                val g = renderer.uiFrame(s)
+                val d = g.unrotateDelta(dx, dy)
+                val mx = d.x / max(1f, g.w) * 100f
+                val my = d.y / max(1f, g.h) * 100f
+                val xKey = BarLayout.key(if (hit.corner == 0 || hit.corner == 3) "el.cropL" else "el.cropR", i)
+                val yKey = BarLayout.key(if (hit.corner <= 1) "el.cropT" else "el.cropB", i)
+                move(xKey, s.num(xKey), mx)
+                move(yKey, s.num(yKey), my)
             }
             is Hit.UiFrame -> {
                 move("ui.x", s.num("ui.x"), px)
