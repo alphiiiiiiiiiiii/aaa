@@ -1,0 +1,109 @@
+# Handoff: Android Music Visualizer (for continuing in a new chat)
+
+Read this fully before doing anything. The next task is **Milestone 7** (see section 6). Milestones 5 and 6 were built in a later chat; see section 4.
+
+## 1. What this project is
+A customizable Android music visualizer app that the user (a YouTube creator) uses as the visual part of
+music playlist videos. The user **screen-records** the app (export to MP4 is NOT a priority).
+Visual quality, customization and feel matter most. Everything must be real, working code (no fake data).
+
+## 2. Working rules (from the user's original brief)
+- Do not rush; correctness first. Never claim something works unless it was tested. Say so when something is untested.
+- Do not silently drop requirements. Explain limitations honestly.
+- Keep it simple and maintainable; build incrementally; keep a list of done/unfinished work.
+- Ask only questions that really matter. The user reads on a phone/tablet: keep answers short, lead with the answer.
+- The user wants custom images (PNG with transparency, JPG, WebP) usable for EVERY visual object.
+- Settings must be **saved automatically** (the user insisted).
+
+## 3. Environment facts
+- Claude's sandbox has NO Android SDK, Kotlin compiler or internet: the code **cannot be compiled or run by Claude**.
+  Only the pure math was tested (Python port). Say "untested" for everything else.
+- The user builds with **GitHub Actions** (`.github/workflows/build.yml`, Gradle 8.9, AGP 8.5.2, Kotlin 1.9.24,
+  Compose compiler 1.5.14, Compose BOM 2024.06.00, minSdk 29, targetSdk 34, no Gradle wrapper needed).
+- The user uploads the project to a GitHub repository by dragging files from an extracted zip on an 8-year-old
+  Windows laptop (the tablet browser flattens folders; that broke the first build). The APK is downloaded from the
+  Actions run (artifact "MusicVisualizer-debug-apk") and installed on a **Galaxy Tab running Android 13+**.
+- When a build fails, ask for the lines starting with `e: file:///` (search the log for `e: file`).
+- Deliver each milestone as a zip in /mnt/user-data/outputs and call present_files.
+- Past compile mistakes to avoid: a Kotlin property `foo` with a function `setFoo(x)` causes a JVM signature clash;
+  `withFrameNanos` needs `import androidx.compose.runtime.withFrameNanos`.
+
+## 4. Done so far (all tested by the user on the tablet unless noted)
+1. File playback + FFT bars: in sync, feels good.
+2. Capturing other apps' audio (MediaProjection + AudioPlaybackCapture, foreground service): works; Spotify can't be captured (it blocks capture).
+3. Star / Sun / Light / Bars with custom images and settings: tested by the user.
+4. (Milestone 4, **written, not yet tested by the user**): scene of objects (Star, Sun = Star with rays, Bars),
+   Light removed, merged Star+Sun (rays optional, core spin), colored section cards, floating overlay panel with
+   opacity slider, typed number boxes, auto-save of the whole scene. Old saved settings do not carry over.
+   Tested by the user: works well.
+5. (Milestone 5, **written, not yet tested by the user**): Bars object has `bars.layout` = Fit in box (0) / Free bars (1).
+   Box = 4 corners `box.tlx..box.bly` in % of screen (-50..150), bars laid out in a flat local rect and mapped bilinearly;
+   images warped with `Matrix.setPolyToPoly` + `drawIntoCanvas`. Free bars: positions `fb.x#i`/`fb.y#i` (absent = automatic
+   row from `BarLayout.autoX/autoY`). Per-bar overrides stored as "key#index" (`fb.w`, `fb.len`, `fb.rot`, `fb.follow`,
+   `fb.freq`, `fb.ownColor`, `fb.color`, `fb.image`), looked up via `Registry.paramFor` (strips "#i"). Section gating now
+   uses `gateKey` + `gateValue`. Edit mode (VM `editMode`): renderer `hitTest` -> `Hit` (StarCenter, BoxCorner, BoxBody,
+   FreeBar); VM `dragStart/dragBy/dragEnd/tapAt`; handles drawn by `drawEditHandles`; floating "Editing" bar with Done.
+   Type-checked in Claude's sandbox against Compose Desktop 1.6.11 + Robolectric android-all 14 jars (Kotlin 1.9.24):
+   no errors except ones caused by Android-only libraries that were not available. Tested by the user: works well.
+6. (Milestone 6, **written, not yet tested by the user**). USER GOAL: build visualizers from ANY app's UI, not only
+   Samsung Notes, so everything is generic. `Mode.UI` ("App UI"): frame `ui.x/ui.y/ui.width/ui.aspect/ui.rotation`,
+   reference screenshot `ui.ref` (+ `refShow`, `refOpacity`, "match frame to screenshot" button), optional frame fill,
+   shared audio response `ui.*`. Elements are indexed settings `el.*#i`, count in hidden `ui.count` (max 160): kinds
+   Icon / Circle / Rounded box / Line / Text / Piece of screenshot (crop `el.cropL..B`, cover color, stays in place).
+   Reactions per element: follow (still/loudness/bass/mid/high/chosen freq), grow, jump up, tilt, fade, beat pulse,
+   glow, loud color. `IconLib` (AppUi.kt) = 35 vector icons on a 24 grid. `UiTemplates.samsungNotes()` = toolbar
+   measured from the user's 1848x158 screenshot. Settings now also has `texts` (Param.TextInput). Element add/
+   duplicate/delete/reorder use `Settings.remapIndices` / `copyIndex`. Edit mode: `Hit.UiElement`, `Hit.UiFrame`.
+   Audio levels got `bg.contrast` (power curve on bass/mid/high/loudness; beat detection uses the plain bass).
+
+## 5. Architecture (package com.example.musicvisualizer)
+- `AudioFeed` interface: `sampleRate`, `readWindow(dest)`. Implemented by `FilePlayer` (MediaCodec decode -> AudioTrack,
+  mono ring buffer read at the playback head, so visuals match what is heard) and `CaptureHub` (AudioRecord via
+  AudioPlaybackCapture, started by `CaptureService`, a mediaProjection foreground service).
+- `AudioAnalyzer` + `Fft`: 4096-pt FFT, Hann window, 96 log-spaced bars (35 Hz–16 kHz) with treble tilt compensation,
+  auto-gain, bass/mid/high energy, RMS loudness (separate from frequency), beat envelope. Exposes smoothed values
+  and **raw** targets (`rawBars`, `rawBass`, `rawMid`, `rawHigh`, `rawLoudness`, `beat`). Tuning constants: `AnalyzerConfig`.
+- `Settings.kt`: **data-driven settings**. `Registry` lists `Param`s (Num, Toggle, Choice, ColorPick, ImageSlot) grouped
+  in `Section`s per `Mode` (BARS, STAR). The settings UI is generated from this list. `Settings` stores values by string
+  key (`nums`, `colors`, `images`); defaults come from the registry. To add a setting: add a `Param` line, read it in
+  the renderer with `s.num("key")`, `s.flag`, `s.choice`, `s.color`, `s.image`. A section with `gateKey` only shows while that toggle is on.
+- `Scene.kt`: `Scene` = list of `SceneObject(id, name, visible, Settings)` + background `Settings` + panel opacity;
+  objects draw in list order (first = back). `SettingsStore` saves the scene as JSON in SharedPreferences (debounced).
+- `VisualizerRenderer`: `update(scene, analyzer, dt)` advances per-object animation state (own attack/release smoothing,
+  spin angles); `draw(scope, scene)` only paints (Compose DrawScope). Same code can later feed export.
+  Keys starting `bg.` belong to the background; others to the selected object.
+- `ImageStore`: copies picked images into app storage as PNG (max 1536 px, EXIF rotation fixed), async cache,
+  files are deleted automatically when no object references them (VM `changed()` diffs image paths).
+- `VisualizerViewModel`: owns player, analyzer, renderer, scene; `tick(dt)` runs every frame from `withFrameNanos`.
+- UI: `VisualizerScreen` (full-screen canvas, tap toggles the floating panel, panel left/bottom depending on orientation),
+  `SettingsPanel.kt` (`PanelBody`, colored `AccentCard`s, `NumControl` = slider + typed box, object list, source block, meters).
+
+## 6. User's feature requests still to do (agreed plan)
+5. DONE in milestone 5 (kept for reference). **Bars, two separate modes**:
+   a) **Free bars**: the user moves each single bar independently (drag on screen) and customizes each bar on its own
+      (color, image, size, which frequency it follows); also an "apply to all bars" shortcut with per-bar overrides.
+   b) **Fit in a box**: bars sit inside a box whose four corners the user drags independently (free distort / perspective,
+      like Photoshop free transform). Bars follow the quad; images in bars must be warped to it
+      (idea: `android.graphics.Matrix.setPolyToPoly` with 4 points per bar cell, drawn via `drawIntoCanvas`).
+   c) An **edit mode** for dragging objects (stars too) directly on screen, without clashing with tap-to-hide-panel.
+   Stars already support multiple objects, independent settings, per-star frequency source and positions via sliders.
+6. DONE in milestone 6 (generic App UI + Samsung template). Original notes: **Samsung Notes toolbar mode**: reference screenshot (ask the user to re-upload it, e.g. 76581.jpg). Toolbar icons left to right:
+   keyboard, pen, highlighter, eraser, lasso (selected circle), AI sparkle | 4 color dots (black, dark red, light pink, green) |
+   two line-thickness strokes | undo, redo | page-lock, handwriting-to-text, pen-tip/tape tool, rainbow pen, grid-of-circles "more".
+   Top bar: back chevron, title "제목", book, plus, page-edit, fullscreen, three dots. Plan: redraw icons as sharp vectors
+   (screenshot icons are only ~30 px), each icon assignable to a frequency band, individually movable/resizable/replaceable by images.
+7. Optional: **pre-analysis of audio files** (analyze once, cache per-frame features, enables seek bar and repeatable animation; files only).
+8. Polish: stage view (hide everything, full refresh rate), fixes from user testing, final build/install instructions.
+9. Optional: MP4/PNG-sequence export (only if the user asks again).
+
+## 7. Open points / risks
+- Milestone 4 has never been compiled or run. Expect possible compile errors; fix from the user's log lines.
+- Default look values (analyzer tuning, sizes) are first guesses; adjust from user feedback.
+- Typed number boxes use a text keyboard when a range includes negatives (number pads often lack a minus sign).
+- The screen-capture dialog on Android 14+ may offer "single app"; "Entire screen" is the safe choice (not verified).
+
+## 8. Suggested first message in the new chat
+"Continue my Android music visualizer project. Read HANDOFF.md and the attached project zip first, then plan Milestone 5
+(bars: free-bars mode + fit-in-distorted-box mode + on-screen edit mode). I'm attaching the Samsung Notes toolbar
+screenshot for later. Tell me your plan before building."
+(Attach: MusicVisualizer-M4.zip, HANDOFF.md, and the toolbar screenshot.)

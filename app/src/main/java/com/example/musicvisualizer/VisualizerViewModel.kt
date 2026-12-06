@@ -1,0 +1,483 @@
+package com.example.musicvisualizer
+
+import android.app.Application
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
+
+    val player = FilePlayer(app)
+    val analyzer = AudioAnalyzer()
+    val renderer = VisualizerRenderer()
+
+    /** Changes every frame. Canvases read it so they redraw without recomposing the whole screen. */
+    val frameTick = mutableIntStateOf(0)
+
+    /** Everything on screen: the objects, the background and the panel opacity. Saved automatically. */
+    var scene by mutableStateOf(SettingsStore.load(app))
+        private set
+    var imageError by mutableStateOf<String?>(null)
+        private set
+
+    var fileName by mutableStateOf<String?>(null)
+        private set
+    var isPlaying by mutableStateOf(false)
+        private set
+    var capturing by mutableStateOf(false)
+        private set
+    var positionMs by mutableLongStateOf(0L)
+        private set
+    var durationMs by mutableLongStateOf(0L)
+        private set
+    var errorText by mutableStateOf<String?>(null)
+        private set
+    var captureNote by mutableStateOf<String?>(null)
+        private set
+    var captureNoteIsError by mutableStateOf(false)
+        private set
+
+    /** On-screen edit mode: drag stars, box corners and free bars directly on the picture. */
+    var editMode by mutableStateOf(false)
+        private set
+
+    /** The bar whose own settings are shown (index from 0). Not saved. */
+    var selectedBar by mutableIntStateOf(0)
+        private set
+
+    private var drag: Hit? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val saveRunnable = Runnable { SettingsStore.save(getApplication<Application>(), scene) }
+
+    private var currentUri: Uri? = null
+    private var localNote: String? = null
+    private var ticks = 0
+
+    init {
+        // Remove image files left over from objects that no longer exist.
+        val keep = scene.imagePaths()
+        viewModelScope.launch(Dispatchers.IO) { ImageStore.cleanup(app, keep) }
+    }
+
+    // ---- Audio source ----
+
+    fun openFile(uri: Uri) {
+        stopCapture()
+        currentUri = uri
+        fileName = queryName(uri)
+        errorText = null
+        positionMs = 0L
+        player.start(uri)
+    }
+
+    fun togglePlay() {
+        val uri = currentUri ?: return
+        when {
+            player.isPlaying -> player.pause()
+            player.isFinished || player.error != null -> {
+                errorText = null
+                player.start(uri)
+            }
+            else -> player.resume()
+        }
+    }
+
+    fun pause() = player.pause()
+
+    // ---- Scene editing ----
+
+    private fun changed(new: Scene) {
+        val dropped = scene.imagePaths() - new.imagePaths()
+        scene = new
+        dropped.forEach { ImageStore.delete(it) } // an image file is deleted once nothing uses it
+        handler.removeCallbacks(saveRunnable)
+        handler.postDelayed(saveRunnable, 600)
+    }
+
+    /** Applies [f] to the background (keys starting with "bg.") or to the object with id [targetId]. */
+    private fun edit(key: String, targetId: Int, f: (Settings) -> Settings): Scene =
+        if (key.startsWith("bg.")) {
+            scene.copy(background = f(scene.background))
+        } else {
+            scene.copy(objects = scene.objects.map { if (it.id == targetId) it.copy(settings = f(it.settings)) else it })
+        }
+
+    fun setNum(key: String, v: Float) = changed(edit(key, scene.selectedId) { it.withNum(key, v) })
+    fun setColor(key: String, v: Int) = changed(edit(key, scene.selectedId) { it.withColor(key, v) })
+    fun clearImage(key: String) = changed(edit(key, scene.selectedId) { it.withImage(key, null) })
+    fun setPanelOpacity(v: Float) = changed(scene.copy(panelOpacity = v))
+
+    fun select(id: Int) {
+        if (id != scene.selectedId) selectedBar = 0
+        changed(scene.copy(selectedId = id))
+    }
+
+    fun addStar() = add(Mode.STAR, "Star", emptyMap())
+    fun addSun() = add(Mode.STAR, "Sun", Registry.sunPreset)
+    fun addBoxBars() = add(Mode.BARS, "Box bars", emptyMap())
+    fun addFreeBars() = add(Mode.BARS, "Free bars", mapOf("bars.layout" to 1f, "bars.count" to 12f))
+
+    /** An empty App UI with one icon in the middle, ready for a screenshot and more elements. */
+    fun addAppUi() = add(
+        Mode.UI, "App UI",
+        mapOf("ui.count" to 1f, "ui.aspect" to 20f, "ui.width" to 80f, "el.size#0" to 6f)
+    )
+
+    fun addSamsungNotes() = addSettings("Samsung Notes", UiTemplates.samsungNotes())
+
+    private fun addSettings(base: String, settings: Settings) {
+        val id = scene.nextId
+        val obj = SceneObject(id, "$base $id", true, settings)
+        selectedBar = 0
+        changed(scene.copy(objects = scene.objects + obj, selectedId = id, nextId = id + 1))
+    }
+
+    fun setText(key: String, v: String) = changed(edit(key, scene.selectedId) { it.withText(key, v) })
+
+    // ---- App UI elements (the selected element index shares selectedBar) ----
+
+    private fun editSelected(f: (Settings) -> Settings) = changed(edit("", scene.selectedId, f))
+
+    private fun elementCount(s: Settings) = s.num("ui.count").roundToInt().coerceIn(0, MAX_ELEMENTS)
+
+    fun selectElement(index: Int) {
+        val s = scene.selected?.settings ?: return
+        selectedBar = index.coerceIn(0, max(0, elementCount(s) - 1))
+    }
+
+    /** Adds a new element of [kind] (see Registry.elementKinds) in the middle of the frame. */
+    fun addElement(kind: Int) {
+        val s = scene.selected?.settings ?: return
+        val n = elementCount(s)
+        if (n >= MAX_ELEMENTS) return
+        val values = HashMap<String, Float>()
+        values["ui.count"] = (n + 1).toFloat()
+        values[BarLayout.key("el.kind", n)] = kind.toFloat()
+        if (kind == 4) values[BarLayout.key("el.h", n)] = 4f // text a bit bigger to start with
+        editSelected { it.withNums(values) }
+        selectedBar = n
+    }
+
+    fun duplicateElement(i: Int) {
+        val s = scene.selected?.settings ?: return
+        val n = elementCount(s)
+        if (i !in 0 until n || n >= MAX_ELEMENTS) return
+        val x = s.num(BarLayout.key("el.x", i))
+        val y = s.num(BarLayout.key("el.y", i))
+        editSelected {
+            it.copyIndex(i, n).withNums(
+                mapOf("ui.count" to (n + 1).toFloat(), BarLayout.key("el.x", n) to x + 2f, BarLayout.key("el.y", n) to y + 4f)
+            )
+        }
+        selectedBar = n
+    }
+
+    fun deleteElement(i: Int) {
+        val s = scene.selected?.settings ?: return
+        val n = elementCount(s)
+        if (i !in 0 until n) return
+        editSelected {
+            it.remapIndices { idx -> if (idx == i) null else if (idx > i) idx - 1 else idx }
+                .withNum("ui.count", (n - 1).toFloat())
+        }
+        selectedBar = (i - 1).coerceAtLeast(0)
+    }
+
+    /** +1 draws element [i] in front of the next one, -1 behind the previous one. */
+    fun moveElement(i: Int, delta: Int) {
+        val s = scene.selected?.settings ?: return
+        val j = i + delta
+        if (i !in 0 until elementCount(s) || j !in 0 until elementCount(s)) return
+        editSelected { it.remapIndices { idx -> if (idx == i) j else if (idx == j) i else idx } }
+        selectedBar = j
+    }
+
+    /** Makes the frame the same shape as the reference screenshot, so the screenshot isn't stretched. */
+    fun matchFrameToScreenshot() {
+        val s = scene.selected?.settings ?: return
+        val img = ImageStore.get(s.image("ui.ref")) ?: return
+        val aspect = (img.height.toFloat() / img.width * 100f).coerceIn(1f, 300f)
+        editSelected { it.withNum("ui.aspect", aspect) }
+    }
+
+    // ---- Single bars ----
+
+    fun selectBar(index: Int) {
+        val s = scene.selected?.settings ?: return
+        selectedBar = index.coerceIn(0, BarLayout.count(s) - 1)
+    }
+
+    /** Makes bar [index] follow the group settings again (and go back to its automatic place). */
+    fun resetBar(index: Int) = changed(edit("", scene.selectedId) { it.withoutBar(index) })
+
+    /** Every bar follows the group settings again. */
+    fun resetAllBars() = changed(edit("", scene.selectedId) { s ->
+        s.copy(
+            nums = s.nums.filterKeys { !it.contains('#') },
+            colors = s.colors.filterKeys { !it.contains('#') },
+            images = s.images.filterKeys { !it.contains('#') },
+        )
+    })
+
+    /** Puts every free bar back into the automatic even row. */
+    fun rowAllBars() = changed(edit("", scene.selectedId) { s ->
+        s.withoutNums(s.nums.keys.filter { it.startsWith("fb.x#") || it.startsWith("fb.y#") })
+    })
+
+    // ---- On-screen editing ----
+
+    fun startEditMode() { editMode = true }
+    fun stopEditMode() { editMode = false; drag = null }
+
+    /** A tap in edit mode selects what is under the finger. */
+    fun tapAt(x: Float, y: Float) {
+        val hit = renderer.hitTest(scene, x, y) ?: return
+        selectHit(hit)
+    }
+
+    fun dragStart(x: Float, y: Float) {
+        val hit = renderer.hitTest(scene, x, y)
+        drag = hit
+        if (hit != null) selectHit(hit)
+    }
+
+    fun dragEnd() { drag = null }
+
+    private fun selectHit(hit: Hit) {
+        if (hit.id != scene.selectedId) {
+            selectedBar = 0
+            changed(scene.copy(selectedId = hit.id))
+        }
+        if (hit is Hit.FreeBar) selectedBar = hit.bar
+        if (hit is Hit.UiElement) selectedBar = hit.element
+    }
+
+    /** Moves what was grabbed by a finger movement of ([dx], [dy]) pixels. */
+    fun dragBy(dx: Float, dy: Float) {
+        val hit = drag ?: return
+        val px = dx / renderer.canvasW * 100f
+        val py = dy / renderer.canvasH * 100f
+        val ob = scene.objects.firstOrNull { it.id == hit.id } ?: return
+        val s = ob.settings
+        val updates = HashMap<String, Float>()
+        fun move(key: String, base: Float, delta: Float) {
+            val p = Registry.paramFor(key) as? Param.Num
+            updates[key] = if (p == null) base + delta else (base + delta).coerceIn(p.min, p.max)
+        }
+        when (hit) {
+            is Hit.StarCenter -> {
+                move("star.x", s.num("star.x"), px)
+                move("star.y", s.num("star.y"), py)
+            }
+            is Hit.BoxCorner -> {
+                val k = BarLayout.CORNER_KEYS[hit.corner]
+                move("${k}x", s.num("${k}x"), px)
+                move("${k}y", s.num("${k}y"), py)
+            }
+            is Hit.BoxBody -> {
+                // Shift the whole box, but only as far as every corner can go, so its shape is kept.
+                var ax = px
+                var ay = py
+                for (k in BarLayout.CORNER_KEYS) {
+                    ax = (s.num("${k}x") + ax).coerceIn(-50f, 150f) - s.num("${k}x")
+                    ay = (s.num("${k}y") + ay).coerceIn(-50f, 150f) - s.num("${k}y")
+                }
+                for (k in BarLayout.CORNER_KEYS) {
+                    updates["${k}x"] = s.num("${k}x") + ax
+                    updates["${k}y"] = s.num("${k}y") + ay
+                }
+            }
+            is Hit.UiElement -> {
+                val i = hit.element
+                if (s.choice(BarLayout.key("el.kind", i)) == 5) return // a screenshot piece stays where it is
+                val g = renderer.uiFrame(s)
+                val d = g.unrotateDelta(dx, dy)
+                move(BarLayout.key("el.x", i), s.num(BarLayout.key("el.x", i)), d.x / max(1f, g.w) * 100f)
+                move(BarLayout.key("el.y", i), s.num(BarLayout.key("el.y", i)), d.y / max(1f, g.h) * 100f)
+            }
+            is Hit.UiFrame -> {
+                move("ui.x", s.num("ui.x"), px)
+                move("ui.y", s.num("ui.y"), py)
+            }
+            is Hit.FreeBar -> {
+                val n = BarLayout.count(s)
+                move("fb.x#${hit.bar}", BarLayout.x(s, hit.bar, n), px)
+                move("fb.y#${hit.bar}", BarLayout.y(s, hit.bar), py)
+            }
+        }
+        changed(scene.copy(objects = scene.objects.map {
+            if (it.id == ob.id) it.copy(settings = it.settings.withNums(updates)) else it
+        }))
+    }
+
+    private fun add(type: Mode, base: String, preset: Map<String, Float>) {
+        val id = scene.nextId
+        val obj = SceneObject(id, "$base $id", true, Settings(type, nums = preset))
+        changed(scene.copy(objects = scene.objects + obj, selectedId = id, nextId = id + 1))
+    }
+
+    fun deleteSelected() {
+        val id = scene.selectedId
+        val rest = scene.objects.filter { it.id != id }
+        changed(scene.copy(objects = rest, selectedId = rest.lastOrNull()?.id ?: 0))
+    }
+
+    fun duplicateSelected() {
+        val src = scene.selected ?: return
+        val id = scene.nextId
+        val index = scene.objects.indexOfFirst { it.id == src.id }
+        val list = scene.objects.toMutableList()
+        list.add(index + 1, src.copy(id = id, name = "${src.name} copy"))
+        changed(scene.copy(objects = list, selectedId = id, nextId = id + 1))
+    }
+
+    /** +1 draws the selected object in front of its neighbour, -1 behind it. */
+    fun moveSelected(delta: Int) {
+        val index = scene.objects.indexOfFirst { it.id == scene.selectedId }
+        if (index < 0) return
+        val to = index + delta
+        if (to !in scene.objects.indices) return
+        val list = scene.objects.toMutableList()
+        val item = list.removeAt(index)
+        list.add(to, item)
+        changed(scene.copy(objects = list))
+    }
+
+    fun toggleVisible(id: Int) =
+        changed(scene.copy(objects = scene.objects.map { if (it.id == id) it.copy(visible = !it.visible) else it }))
+
+    fun resetSelected() {
+        val sel = scene.selected ?: return
+        changed(scene.copy(objects = scene.objects.map {
+            // a Bars object keeps its layout mode (box or free) when reset
+            val keep = if (sel.settings.mode == Mode.BARS) mapOf("bars.layout" to sel.settings.num("bars.layout")) else emptyMap()
+            if (it.id == sel.id) it.copy(settings = Settings(sel.settings.mode, nums = keep)) else it
+        }))
+    }
+
+    /** Resets the background but keeps the audio-level contrast, which lives in the same settings. */
+    fun resetBackground() = changed(scene.copy(
+        background = Settings(nums = scene.background.nums.filterKeys { it == "bg.contrast" })
+    ))
+
+    fun importImage(key: String, uri: Uri) {
+        val app = getApplication<Application>()
+        val targetId = scene.selectedId
+        imageError = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val path = try {
+                ImageStore.import(app, uri, key)
+            } catch (e: Throwable) {
+                null
+            }
+            withContext(Dispatchers.Main) {
+                if (path == null) {
+                    imageError = "Couldn't read that image. Try a PNG, JPG or WebP file."
+                } else {
+                    changed(edit(key, targetId) { it.withImage(key, path) })
+                    if (path !in scene.imagePaths()) ImageStore.delete(path)
+                }
+            }
+        }
+    }
+
+    // ---- Capturing audio from other apps ----
+
+    fun createCaptureIntent(): Intent =
+        getApplication<Application>().getSystemService(MediaProjectionManager::class.java)
+            .createScreenCaptureIntent()
+
+    fun startCapture(resultCode: Int, data: Intent) {
+        player.pause()
+        localNote = null
+        val app = getApplication<Application>()
+        val intent = Intent(app, CaptureService::class.java)
+            .setAction(CaptureService.ACTION_START)
+            .putExtra(CaptureService.EXTRA_CODE, resultCode)
+            .putExtra(CaptureService.EXTRA_DATA, data)
+        app.startForegroundService(intent)
+    }
+
+    fun stopCapture() {
+        val app = getApplication<Application>()
+        app.stopService(Intent(app, CaptureService::class.java))
+    }
+
+    fun reportCaptureProblem(text: String) {
+        localNote = text
+        captureNote = text
+        captureNoteIsError = true
+    }
+
+    // ---- Per-frame update ----
+
+    fun tick(dt: Float) {
+        val cap = CaptureHub.isCapturing
+        val feed: AudioFeed = if (cap) CaptureHub else player
+        analyzer.levelContrast = scene.background.num("bg.contrast")
+        analyzer.update(feed, dt)
+        renderer.update(scene, analyzer, dt)
+
+        if (cap && player.isPlaying) player.pause() // never play a file and capture at the same time
+        val playing = player.isPlaying
+        if (playing != isPlaying) isPlaying = playing
+        if (cap != capturing) capturing = cap
+
+        ticks++
+        if (ticks % 10 == 0) {
+            positionMs = player.positionMs
+            durationMs = player.durationMs
+            val e = player.error
+            if (e != errorText) errorText = e
+
+            val hubError = CaptureHub.error
+            val note: String?
+            val isError: Boolean
+            when {
+                hubError != null -> { note = hubError; isError = true }
+                localNote != null -> { note = localNote; isError = true }
+                cap && CaptureHub.silentMs() > 4000 -> {
+                    note = "No sound heard yet. Start playing music in another app. " +
+                        "Some apps and protected (DRM) content can't be captured."
+                    isError = false
+                }
+                cap -> {
+                    note = "Capturing other apps. Switch to a music or video app and play something."
+                    isError = false
+                }
+                else -> { note = null; isError = false }
+            }
+            if (note != captureNote) captureNote = note
+            if (isError != captureNoteIsError) captureNoteIsError = isError
+        }
+        frameTick.intValue = ticks
+    }
+
+    private fun queryName(uri: Uri): String? =
+        getApplication<Application>().contentResolver
+            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            ?: uri.lastPathSegment
+
+    override fun onCleared() {
+        handler.removeCallbacks(saveRunnable)
+        SettingsStore.save(getApplication<Application>(), scene)
+        player.stop()
+    }
+}
