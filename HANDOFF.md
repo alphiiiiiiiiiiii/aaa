@@ -63,6 +63,15 @@ Visual quality, customization and feel matter most. Everything must be real, wor
    (98th-percentile peaks). VM `tick` reads the table at `player.positionSec + bg.timing`. `FilePlayer.start(uri,
    startMs, play)` seeks by restarting decode at a sync point (`baseUs` = first decoded timestamp). Seek bar, ±10 s,
    `bg.loop`, analysis status in the Audio source card. Built with video export in mind (fixed 60 fps table).
+8. (App UI builder, branch `app-ui-builder`, on top of milestone 7, **not yet tested by the user**):
+   `ScreenshotSplitter` (pure Kotlin, tested on the JVM with the user's Samsung screenshot: 26 correct pieces)
+   finds parts by per-row background color + ink threshold (`ui.splitDetail`) + grow/join radius (`ui.splitJoin`),
+   VM `autoSplitScreenshot` replaces old pieces, frequencies bass-left to treble-right. The App UI panel is custom
+   and compact (`AppUiPanel` in SettingsPanel.kt): setup card with tabs Screenshot/Frame/Fill/Response, elements card
+   with add row, thumbnail strip (`ElementThumb`), actions, tabs Look/Place/React (`elementTab`), `IconGrid`,
+   one-line `CompactNum`/`CompactChoice`. Edit mode: dragging a piece moves its cut-out, `Hit.PieceCorner` resizes it.
+   New App UI starts with no elements. The user will later direct a cleanup of the REST of the panel (which settings
+   to merge or delete, colors and feel): do not redesign other cards without their direction.
 
 ## 5. Architecture (package com.example.musicvisualizer)
 - `AudioFeed` interface: `sampleRate`, `readWindow(dest)`. Implemented by `FilePlayer` (MediaCodec decode -> AudioTrack,
