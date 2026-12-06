@@ -80,7 +80,7 @@ private val ACCENTS = listOf(
     Color(0xFFFF5252), // red
 )
 
-/** Everything inside the floating settings panel. */
+/** Everything inside the floating settings panel: four cards, most of them with tabs to keep scrolling short. */
 @Composable
 fun PanelBody(
     vm: VisualizerViewModel,
@@ -91,14 +91,7 @@ fun PanelBody(
 ) {
     val scene = vm.scene
 
-    AccentCard(Color(0xFF90A4AE), "Panel", "panel", false) {
-        NumControl(Param.Num("panel.opacity", "Panel opacity", 0.3f, 1f, 0.85f, "", 2), scene.panelOpacity) {
-            vm.setPanelOpacity(it)
-        }
-        Text("Tap the picture behind the panel to hide or show it.", color = SUBTLE, fontSize = 11.sp)
-    }
-
-    AccentCard(Color(0xFF00BFA5), "Audio source", "source", true) {
+    AccentCard(Color(0xFF00BFA5), "Music", "source", true) {
         SourceBlock(vm, onOpenFile, onToggleCapture)
     }
 
@@ -108,46 +101,93 @@ fun PanelBody(
 
     val sel = scene.selected
     if (sel != null) {
-        val s = sel.settings
-        if (s.mode != Mode.UI) Registry.modes.getValue(s.mode).forEachIndexed { index, section ->
-            if (section.isShown(s)) {
-                AccentCard(
-                    ACCENTS[index % ACCENTS.size],
-                    "${sel.name}: ${section.title}",
-                    "${sel.id}-${section.title}",
-                    index == 0
-                ) {
-                    section.params.forEach { ParamControl(it, s, vm, onPickImage) }
+        when (sel.settings.mode) {
+            Mode.UI -> AppUiPanel(vm, sel, onPickImage, onEditOnScreen)
+            else -> ObjectTabsCard(vm, sel, onPickImage, onEditOnScreen)
+        }
+    }
+
+    AccentCard(Color(0xFF9575CD), "Background, levels & panel", "global", false) {
+        var tab by rememberSaveable("global-tab") { mutableStateOf(0) }
+        TabChips(listOf("Background", "Audio levels", "Panel"), tab, Color(0xFF9575CD)) { tab = it }
+        when (tab) {
+            0 -> {
+                Registry.global.forEach { section ->
+                    section.params.forEach { ParamControl(it, scene.background, vm, onPickImage, compact = true) }
                 }
+                SmallButton("Reset background") { vm.resetBackground() }
+            }
+            1 -> {
+                MeterRow("Bass", vm, Color(0xFFFF6B3D)) { it.bass }
+                MeterRow("Mid", vm, Color(0xFF3DDC84)) { it.mid }
+                MeterRow("High", vm, Color(0xFF4DA3FF)) { it.high }
+                MeterRow("Loudness", vm, Color.White) { it.loudness }
+                MeterRow("Beat", vm, Color(0xFFFFD54F)) { it.beat }
+                Registry.levels.forEach { ParamControl(it, scene.background, vm, onPickImage, compact = true) }
+                Text(
+                    "Contrast changes Bass, Mid, High and Loudness for every object. Watch the meters while adjusting.",
+                    color = SUBTLE, fontSize = 11.sp
+                )
+            }
+            else -> {
+                CompactNum(Param.Num("panel.opacity", "Panel opacity", 0.3f, 1f, 0.85f, "", 2), scene.panelOpacity) {
+                    vm.setPanelOpacity(it)
+                }
+                Text("Tap the picture behind the panel to hide or show it.", color = SUBTLE, fontSize = 11.sp)
             }
         }
-        if (s.mode == Mode.BARS) {
-            AccentCard(Color(0xFFEC407A), "${sel.name}: single bar", "${sel.id}-single", true) {
-                SingleBar(vm, s, onPickImage, onEditOnScreen)
+    }
+}
+
+/** Which settings sections go in which tab, per object type. Sections not listed land in a "More" tab. */
+private val STAR_TABS = listOf(
+    "Look" to listOf("Appearance", "Glow & beat"),
+    "Place" to listOf("Size & position"),
+    "Rays" to listOf("Rays (optional)", "Ray shape", "Ray image", "Ray motion"),
+    "React" to listOf("Audio response"),
+)
+private val BAR_TABS = listOf(
+    "Layout" to listOf("Bar layout", "Box: bars", "Box: corners (free distort)", "Free bars: all bars"),
+    "Look" to listOf("Look", "Custom image"),
+    "React" to listOf("Audio response"),
+    "One bar" to emptyList(),
+)
+
+/** The selected Star/Sun or Bars object: one card, its settings split into tabs. */
+@Composable
+private fun ObjectTabsCard(
+    vm: VisualizerViewModel, sel: SceneObject, onPickImage: (String) -> Unit, onEditOnScreen: () -> Unit
+) {
+    val s = sel.settings
+    val sections = Registry.modes.getValue(s.mode)
+    val base = if (s.mode == Mode.BARS) BAR_TABS else STAR_TABS
+    val listed = base.flatMap { it.second }.toSet()
+    val extra = sections.filter { it.title !in listed }.map { it.title }
+    val tabs = if (extra.isEmpty()) base else base + ("More" to extra)
+    val accent = if (s.mode == Mode.BARS) Color(0xFF4DA3FF) else Color(0xFFFF8A3D)
+
+    AccentCard(accent, sel.name, "${sel.id}-tabs", true) {
+        var tab by rememberSaveable("${sel.id}-tab") { mutableStateOf(0) }
+        val t = tab.coerceIn(0, tabs.size - 1)
+        TabChips(tabs.map { it.first }, t, accent) { tab = it }
+        val (name, titles) = tabs[t]
+        if (s.mode == Mode.BARS && name == "One bar") {
+            SingleBar(vm, s, onPickImage, onEditOnScreen)
+        } else {
+            var first = true
+            titles.forEach { title ->
+                val section = sections.firstOrNull { it.title == title } ?: return@forEach
+                if (!section.isShown(s)) return@forEach
+                if (!first || titles.size > 1) {
+                    Text(
+                        title, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = if (first) 0.dp else 8.dp, bottom = 2.dp)
+                    )
+                }
+                first = false
+                section.params.forEach { ParamControl(it, s, vm, onPickImage, compact = true) }
             }
         }
-        if (s.mode == Mode.UI) AppUiPanel(vm, sel, onPickImage, onEditOnScreen)
-    }
-
-    Registry.global.forEach { section ->
-        AccentCard(Color(0xFF78909C), section.title, "bg-${section.title}", false) {
-            section.params.forEach { ParamControl(it, scene.background, vm, onPickImage) }
-            TextButton(onClick = { vm.resetBackground() }) { Text("Reset background") }
-        }
-    }
-
-    AccentCard(Color(0xFF9575CD), "Audio levels", "meters", false) {
-        MeterRow("Bass", vm, Color(0xFFFF6B3D)) { it.bass }
-        MeterRow("Mid", vm, Color(0xFF3DDC84)) { it.mid }
-        MeterRow("High", vm, Color(0xFF4DA3FF)) { it.high }
-        MeterRow("Loudness", vm, Color.White) { it.loudness }
-        MeterRow("Beat", vm, Color(0xFFFFD54F)) { it.beat }
-        Registry.levels.forEach { ParamControl(it, scene.background, vm, onPickImage) }
-        Text(
-            "Contrast changes Bass, Mid, High and Loudness for every object that follows them. " +
-                "Watch the meters above while you adjust it.",
-            color = SUBTLE, fontSize = 11.sp
-        )
     }
 }
 
@@ -205,8 +245,9 @@ private fun SeekBlock(vm: VisualizerViewModel) {
                 "${formatTime((shown * dur).toLong())} / ${formatTime(dur)}",
                 color = LABEL, fontSize = 12.sp, modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = { vm.skip(-10_000L) }) { Text("−10 s") }
-            TextButton(onClick = { vm.skip(10_000L) }) { Text("+10 s") }
+            SmallButton("−10 s") { vm.skip(-10_000L) }
+            Spacer(Modifier.width(6.dp))
+            SmallButton("+10 s") { vm.skip(10_000L) }
         }
     }
     val p = vm.analysisProgress
@@ -221,30 +262,26 @@ private fun SeekBlock(vm: VisualizerViewModel) {
 
 @Composable
 private fun SourceBlock(vm: VisualizerViewModel, onOpenFile: () -> Unit, onToggleCapture: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = onOpenFile) { Text("Open audio file") }
-        Button(onClick = { vm.togglePlay() }, enabled = vm.fileName != null && !vm.capturing) {
-            Text(if (vm.isPlaying) "Pause" else "Play")
-        }
-    }
-    Spacer(Modifier.height(6.dp))
-    Button(onClick = onToggleCapture) {
-        Text(if (vm.capturing) "Stop capturing other apps" else "Capture other apps")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SmallButton("Open file") { onOpenFile() }
+        SmallButton(if (vm.isPlaying) "Pause" else "Play", enabled = vm.fileName != null && !vm.capturing) { vm.togglePlay() }
+        SmallButton(if (vm.capturing) "Stop capturing" else "Capture other apps") { onToggleCapture() }
     }
     if (vm.fileName != null && !vm.capturing) SeekBlock(vm)
     Registry.playback.forEach { ParamControl(it, vm.scene.background, vm, {}) }
     val status = vm.errorText
         ?: vm.captureNote
-        ?: vm.fileName?.let { "$it   ${formatTime(vm.positionMs)} / ${formatTime(vm.durationMs)}" }
+        ?: vm.fileName
         ?: "Open an audio file, or capture audio from other apps"
     Text(
         status,
         color = if (vm.errorText != null || vm.captureNoteIsError) Color(0xFFFF8A80) else LABEL,
-        fontSize = 13.sp,
-        modifier = Modifier.padding(top = 6.dp)
+        fontSize = 12.sp,
+        maxLines = 2,
+        modifier = Modifier.padding(top = 4.dp)
     )
     vm.imageError?.let {
-        Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+        Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
@@ -257,46 +294,50 @@ private fun SingleBar(
     val j = vm.selectedBar.coerceIn(0, n - 1)
     val free = s.choice("bars.layout") == 1
     Text(
-        "The cards above apply to all bars. Changes here only affect the chosen bar." +
-            (if (free) " You can also drag bars on screen with \"Edit on screen\"." else ""),
+        "Changes here affect only the chosen bar; the other tabs apply to all bars.",
         color = SUBTLE, fontSize = 11.sp
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { vm.selectBar(j - 1) }, enabled = j > 0) { Text("◀") }
-        Text("Bar ${j + 1} of $n", color = LABEL, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        TextButton(onClick = { vm.selectBar(j + 1) }, enabled = j < n - 1) { Text("▶") }
+        SmallButton("◀", enabled = j > 0) { vm.selectBar(j - 1) }
+        Text(
+            "Bar ${j + 1} of $n", color = LABEL, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 10.dp)
+        )
+        SmallButton("▶", enabled = j < n - 1) { vm.selectBar(j + 1) }
     }
     if (n > 1) {
-        NumControl(Param.Num("ui.bar", "Bar number", 1f, n.toFloat(), 1f), (j + 1).toFloat()) {
+        CompactNum(Param.Num("ui.bar", "Bar number", 1f, n.toFloat(), 1f), (j + 1).toFloat()) {
             vm.selectBar(it.roundToInt() - 1)
         }
     }
     if (free) {
         Registry.perBarPosition.forEach { p ->
-            val p0 = p as Param.Num
             val value = when (p.key) {
                 "fb.x" -> BarLayout.x(s, j, n)
                 "fb.y" -> BarLayout.y(s, j)
-                else -> s.num("${p.key}#$j")
+                else -> s.num(BarLayout.key(p.key, j))
             }
-            NumControl(p0, value) { vm.setNum("${p.key}#$j", it) }
+            CompactNum(p as Param.Num, value) { vm.setNum(BarLayout.key(p.key, j), it) }
         }
     }
     Registry.perBar.forEach { p ->
         val shown = when (p.key) {
-            "fb.freq" -> s.choice("fb.follow#$j") == 1
-            "fb.color" -> s.flag("fb.ownColor#$j")
+            "fb.freq" -> s.choice(BarLayout.key("fb.follow", j)) == 1
+            "fb.color" -> s.flag(BarLayout.key("fb.ownColor", j))
             else -> true
         }
-        if (shown) ParamControl(p, s, vm, onPickImage, "${p.key}#$j")
+        if (shown) ParamControl(p, s, vm, onPickImage, BarLayout.key(p.key, j), compact = true)
     }
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        TextButton(onClick = { vm.resetBar(j) }) { Text("Reset this bar") }
-        if (free) TextButton(onClick = { vm.rowAllBars() }) { Text("Put all bars in a row") }
-        TextButton(onClick = { vm.resetAllBars() }) { Text("Reset all bars", color = Color(0xFFFF8A80)) }
-    }
-    if (free) {
-        Button(onClick = onEditOnScreen) { Text("Edit on screen") }
+    Row(
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (free) SmallButton("Edit on screen") { onEditOnScreen() }
+        SmallButton("Reset this bar") { vm.resetBar(j) }
+        if (free) SmallButton("All bars in a row") { vm.rowAllBars() }
+        SmallButton("Reset all bars", danger = true) { vm.resetAllBars() }
     }
 }
 
@@ -570,50 +611,66 @@ private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit) {
     if (scene.objects.isEmpty()) {
         Text("Nothing on screen yet. Add something below.", color = SUBTLE, fontSize = 12.sp)
     }
-    scene.objects.forEach { ob ->
+    // Front-most object on top of the list, like layers in a photo editor.
+    scene.objects.asReversed().forEach { ob ->
         val selected = ob.id == scene.selectedId
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(vertical = 2.dp)
+                .padding(vertical = 1.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (selected) Color(0x44FFFFFF) else Color(0x14FFFFFF))
                 .clickable { vm.select(ob.id) }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 ob.name,
                 color = if (ob.visible) LABEL else Color(0xFF8A8A92),
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
                 modifier = Modifier.weight(1f)
             )
-            Text(if (ob.visible) "visible" else "hidden", color = SUBTLE, fontSize = 11.sp)
+            Text(
+                if (ob.visible) "shown" else "hidden",
+                color = if (ob.visible) SUBTLE else Color(0xFFFF8A80),
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { vm.toggleVisible(ob.id) }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
         }
     }
-    Spacer(Modifier.height(6.dp))
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { vm.addStar() }) { Text("+ Star") }
-        Button(onClick = { vm.addSun() }) { Text("+ Sun") }
-        Button(onClick = { vm.addBoxBars() }) { Text("+ Box bars") }
-        Button(onClick = { vm.addFreeBars() }) { Text("+ Free bars") }
-        Button(onClick = { vm.addAppUi() }) { Text("+ App UI") }
-        Button(onClick = { vm.addSamsungNotes() }) { Text("+ Samsung Notes toolbar") }
+    Row(
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Add", color = SUBTLE, fontSize = 11.sp)
+        SmallButton("+ Star") { vm.addStar() }
+        SmallButton("+ Sun") { vm.addSun() }
+        SmallButton("+ Box bars") { vm.addBoxBars() }
+        SmallButton("+ Free bars") { vm.addFreeBars() }
+        SmallButton("+ App UI") { vm.addAppUi() }
+        SmallButton("+ Samsung Notes") { vm.addSamsungNotes() }
     }
-    Spacer(Modifier.height(6.dp))
-    Button(onClick = onEditOnScreen, enabled = scene.objects.isNotEmpty()) { Text("Edit on screen (drag objects)") }
-    val sel = scene.selected
-    if (sel != null) {
-        Spacer(Modifier.height(6.dp))
-        Text("Selected: ${sel.name}", color = SUBTLE, fontSize = 12.sp)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextButton(onClick = { vm.toggleVisible(sel.id) }) { Text(if (sel.visible) "Hide" else "Show") }
-            TextButton(onClick = { vm.duplicateSelected() }) { Text("Duplicate") }
-            TextButton(onClick = { vm.moveSelected(1) }) { Text("Bring forward") }
-            TextButton(onClick = { vm.moveSelected(-1) }) { Text("Send back") }
-            TextButton(onClick = { vm.resetSelected() }) { Text("Reset") }
-            TextButton(onClick = { vm.deleteSelected() }) { Text("Delete", color = Color(0xFFFF8A80)) }
+    if (scene.selected != null) {
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SmallButton("Edit on screen") { onEditOnScreen() }
+            SmallButton("Duplicate") { vm.duplicateSelected() }
+            SmallButton("Front") { vm.moveSelected(1) }
+            SmallButton("Back") { vm.moveSelected(-1) }
+            SmallButton("Reset") { vm.resetSelected() }
+            SmallButton("Delete", danger = true) { vm.deleteSelected() }
         }
     }
 }

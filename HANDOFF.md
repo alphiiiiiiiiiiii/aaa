@@ -70,8 +70,12 @@ Visual quality, customization and feel matter most. Everything must be real, wor
    and compact (`AppUiPanel` in SettingsPanel.kt): setup card with tabs Screenshot/Frame/Fill/Response, elements card
    with add row, thumbnail strip (`ElementThumb`), actions, tabs Look/Place/React (`elementTab`), `IconGrid`,
    one-line `CompactNum`/`CompactChoice`. Edit mode: dragging a piece moves its cut-out, `Hit.PieceCorner` resizes it.
-   New App UI starts with no elements. The user will later direct a cleanup of the REST of the panel (which settings
-   to merge or delete, colors and feel): do not redesign other cards without their direction.
+   New App UI starts with no elements.
+   General panel (user asked to try improving it): 4 cards only. "Music" (small buttons, seek), "Objects" (compact
+   layer list, front-most on top, tap "shown/hidden" to toggle; add + action rows), the selected object as ONE tabbed
+   card (`ObjectTabsCard`; tab -> section titles in `STAR_TABS` / `BAR_TABS`; unlisted sections fall into "More", so
+   new sections still appear), and "Background, levels & panel" (tabs). All controls use `compact = true`. The user
+   may still direct further changes (what to merge or delete, colors and feel).
 
 ## 5. Architecture (package com.example.musicvisualizer)
 - `AudioFeed` interface: `sampleRate`, `readWindow(dest)`. Implemented by `FilePlayer` (MediaCodec decode -> AudioTrack,
