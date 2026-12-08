@@ -35,7 +35,270 @@ object OutlineSnapper {
      * [labels] (same size as the picture, may be null) the user's brush labels.
      * Returns a mask of the same size: 255 = thing, 0 = background (edges slightly soft).
      */
-    fun snap(argb: IntArray, w: Int, h: Int, traceX: FloatArray, traceY: FloatArray, labels: ByteArray?): ByteArray {
+    fun snap(
+        argb: IntArray, w: Int, h: Int, traceX: FloatArray, traceY: FloatArray, labels: ByteArray?, tolerance: Float = 30f
+    ): ByteArray {
+        // Things on a plain background (icons, pens on white, UI) are found best by flooding the background;
+        // busy backgrounds (photos) fall back to the colour-model graph cut below.
+        snapOnPlain(argb, w, h, traceX, traceY, labels, tolerance)?.let { return it }
+        return snapGraphCut(argb, w, h, traceX, traceY, labels)
+    }
+
+    /**
+     * Plain-background method. The background colours are learned from a thin ring just outside the trace; then
+     * the background is flooded inwards through every pixel close to those colours (within [tolerance]).
+     * Whatever the flood can't reach is the thing (holes inside it included). Returns null when the background
+     * isn't plain enough for this to make sense.
+     */
+    fun snapOnPlain(
+        argb: IntArray, w: Int, h: Int, traceX: FloatArray, traceY: FloatArray, labels: ByteArray?, tolerance: Float
+    ): ByteArray? {
+        val n = w * h
+        val inside = fillPolygon(traceX, traceY, w, h)
+        // Region of interest: inside the trace plus a small margin, in case the line cut through the thing.
+        val margin = traceMargin(traceX, traceY, w, h)
+        val ringOut = margin + max(3, margin / 2)
+        val steps = grow(inside, w, h, ringOut) // steps from the inside area (0 = inside), -1 = farther
+        val roi = BooleanArray(n) { steps[it] in 0..margin }
+        // Background palette from the ring just outside the region.
+        val ring = ArrayList<Int>()
+        for (i in 0 until n) if (steps[i] > margin) ring.add(i)
+        if (ring.size < 20) return null
+        val pal = palette(argb, ring, 6)
+        // Each background colour gets its own tolerance: tight for a clean flat colour (so faint white things
+        // on white still stand out), loose for a noisy texture (so the texture stays background).
+        val tol = 1f + tolerance * 0.2f
+        val thr2 = FloatArray(pal.size / 4) { k -> val t = tol + min(2.5f * pal[k * 4 + 3], 10f); t * t }
+        /** Distance to the nearest background colour, in units of that colour's tolerance (< 1 = background). */
+        fun bgDist2(i: Int): Float {
+            val p = argb[i]
+            val r = ((p shr 16) and 255).toFloat(); val g = ((p shr 8) and 255).toFloat(); val b = (p and 255).toFloat()
+            var best = Float.MAX_VALUE
+            for (k in thr2.indices) {
+                val a = r - pal[k * 4]; val c = g - pal[k * 4 + 1]; val e = b - pal[k * 4 + 2]
+                val d = (a * a + c * c + e * e) / thr2[k]
+                if (d < best) best = d
+            }
+            return best
+        }
+        val tol2 = 1f
+        // How plain is the ring? If many ring pixels are far from every palette colour, the background is busy.
+        var off = 0
+        for (i in ring) if (bgDist2(i) > tol2) off++
+        if (off > ring.size * 0.3f) return null
+
+        val stepMax = 2f * tol + 4f
+        val stepMax2 = stepMax * stepMax
+        // Flood the background from the ring inwards.
+        val bg = BooleanArray(n)
+        val queue = IntArray(n)
+        var qh = 0; var qt = 0
+        for (i in 0 until n) {
+            if (steps[i] > margin || steps[i] < 0) { bg[i] = true; if (steps[i] == margin + 1) queue[qt++] = i }
+        }
+        val forced = labels
+        while (qh < qt) {
+            val p = queue[qh++]
+            val x = p % w; val y = p / w
+            for (k in 0 until 4) {
+                val q = when (k) { 0 -> if (x > 0) p - 1 else -1; 1 -> if (x < w - 1) p + 1 else -1; 2 -> if (y > 0) p - w else -1; else -> if (y < h - 1) p + w else -1 }
+                if (q < 0 || bg[q] || !roi[q]) continue
+                if (forced != null && forced[q] == FORCE_IN) continue
+                if (bgDist2(q) > tol2) continue
+                if (step2(argb[p], argb[q]) > stepMax2) continue // a sharp colour step is an edge: stop there
+                bg[q] = true
+                queue[qt++] = q
+            }
+        }
+        val fg = BooleanArray(n) { roi[it] && !bg[it] }
+        if (forced != null) for (i in 0 until n) { if (forced[i] == FORCE_IN) fg[i] = true else if (forced[i] == FORCE_OUT) fg[i] = false }
+
+        // Keep the parts that are mostly inside the trace; drop specks.
+        keepInside(fg, inside, w, h)
+        var area = 0; var insideArea = 0
+        for (i in 0 until n) { if (fg[i]) area++; if (inside[i]) insideArea++ }
+        if (area == 0 || area > insideArea * 0.97f) return null // nothing found, or nothing was background
+
+        // Soft, clean edge: pixels on the border get alpha from how different they are from the background.
+        val out = ByteArray(n)
+        val soft = 3f
+        for (i in 0 until n) {
+            if (!fg[i] && !roi[i]) continue
+            val x = i % w; val y = i / w
+            val border = (x > 0 && fg[i - 1] != fg[i]) || (x < w - 1 && fg[i + 1] != fg[i]) ||
+                (y > 0 && fg[i - w] != fg[i]) || (y < h - 1 && fg[i + w] != fg[i])
+            val a = if (!border) {
+                if (fg[i]) 1f else 0f
+            } else {
+                val d = sqrt(bgDist2(i))
+                if (fg[i]) (d / soft).coerceIn(0.35f, 1f) else (d / soft).coerceIn(0f, 0.6f)
+            }
+            out[i] = (a * 255f).roundToInt().toByte()
+        }
+        if (forced != null) for (i in 0 until n) { if (forced[i] == FORCE_IN) out[i] = 255.toByte() else if (forced[i] == FORCE_OUT) out[i] = 0 }
+        return out
+    }
+
+    private fun step2(a: Int, b: Int): Float {
+        val r = (((a shr 16) and 255) - ((b shr 16) and 255)).toFloat()
+        val g = (((a shr 8) and 255) - ((b shr 8) and 255)).toFloat()
+        val c = ((a and 255) - (b and 255)).toFloat()
+        return r * r + g * g + c * c
+    }
+
+    /**
+     * AI snap: [conf] is a 0..1 "belongs to a thing" value per pixel (from [AiSegmenter]). Keeps the things that lie
+     * mostly inside the trace (plus a small margin, in case the line cut through one), with the user's brush marks.
+     * Returns null when no thing was found there.
+     */
+    fun fromConfidence(conf: FloatArray, w: Int, h: Int, traceX: FloatArray, traceY: FloatArray, labels: ByteArray?): ByteArray? {
+        val n = w * h
+        val inside = fillPolygon(traceX, traceY, w, h)
+        val margin = traceMargin(traceX, traceY, w, h)
+        val steps = grow(inside, w, h, margin)
+        val fg = BooleanArray(n) { steps[it] >= 0 && conf[it] >= 0.5f }
+        if (labels != null) for (i in 0 until n) { if (labels[i] == FORCE_IN) fg[i] = true else if (labels[i] == FORCE_OUT) fg[i] = false }
+        keepInside(fg, inside, w, h)
+        if (fg.none { it }) return null
+        val out = ByteArray(n)
+        for (i in 0 until n) {
+            val x = i % w; val y = i / w
+            val nearFg = fg[i] || (x > 0 && fg[i - 1]) || (x < w - 1 && fg[i + 1]) || (y > 0 && fg[i - w]) || (y < h - 1 && fg[i + w])
+            if (!nearFg) continue
+            val soft = ((conf[i] - 0.3f) / 0.4f).coerceIn(0f, 1f)
+            val a = if (fg[i]) max(soft, 0.5f) else min(soft, 0.5f)
+            out[i] = (a * 255f).roundToInt().toByte()
+        }
+        if (labels != null) for (i in 0 until n) { if (labels[i] == FORCE_IN) out[i] = 255.toByte() else if (labels[i] == FORCE_OUT) out[i] = 0 }
+        return out
+    }
+
+    /** The box around the trace plus its margin, clamped to the picture: left, top, right, bottom (exclusive). */
+    fun traceBox(traceX: FloatArray, traceY: FloatArray, w: Int, h: Int): IntArray {
+        val m = traceMargin(traceX, traceY, w, h) + 2
+        var l = w; var t = h; var r = 0; var b = 0
+        for (i in traceX.indices) {
+            l = min(l, traceX[i].toInt()); r = max(r, traceX[i].toInt() + 1)
+            t = min(t, traceY[i].toInt()); b = max(b, traceY[i].toInt() + 1)
+        }
+        // a bit of extra room gives the AI some background to compare with
+        val extraX = (r - l) / 8 + m
+        val extraY = (b - t) / 8 + m
+        return intArrayOf((l - extraX).coerceIn(0, w), (t - extraY).coerceIn(0, h), (r + extraX).coerceIn(0, w), (b + extraY).coerceIn(0, h))
+    }
+
+    /** How far beyond the trace line a thing may still reach (the line may cut through it a little). */
+    private fun traceMargin(traceX: FloatArray, traceY: FloatArray, w: Int, h: Int): Int {
+        var minX = w.toFloat(); var maxX = 0f; var minY = h.toFloat(); var maxY = 0f
+        for (i in traceX.indices) {
+            minX = min(minX, traceX[i]); maxX = max(maxX, traceX[i]); minY = min(minY, traceY[i]); maxY = max(maxY, traceY[i])
+        }
+        val diag = sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY))
+        return max(3, min(max(w, h) / 100, (diag * 0.06f).toInt()))
+    }
+
+    /** Steps (4-connected) from the [seed] area, up to [limit]; 0 inside the area, -1 when farther. */
+    private fun grow(seed: BooleanArray, w: Int, h: Int, limit: Int): IntArray {
+        val n = w * h
+        val d = IntArray(n) { -1 }
+        val queue = IntArray(n)
+        var qh = 0; var qt = 0
+        for (i in 0 until n) if (seed[i]) { d[i] = 0; queue[qt++] = i }
+        while (qh < qt) {
+            val p = queue[qh++]
+            if (d[p] >= limit) continue
+            val x = p % w; val y = p / w
+            if (x > 0 && d[p - 1] < 0) { d[p - 1] = d[p] + 1; queue[qt++] = p - 1 }
+            if (x < w - 1 && d[p + 1] < 0) { d[p + 1] = d[p] + 1; queue[qt++] = p + 1 }
+            if (y > 0 && d[p - w] < 0) { d[p - w] = d[p] + 1; queue[qt++] = p - w }
+            if (y < h - 1 && d[p + w] < 0) { d[p + w] = d[p] + 1; queue[qt++] = p + w }
+        }
+        return d
+    }
+
+    /** A few typical colours (k-means) of the pixels [idx], as r,g,b,spread groups (spread = RMS distance). */
+    private fun palette(argb: IntArray, idx: List<Int>, k: Int): FloatArray {
+        val step = max(1, idx.size / 5000)
+        val pts = idx.filterIndexed { j, _ -> j % step == 0 }
+        val sorted = pts.sortedBy { val p = argb[it]; ((p shr 16) and 255) + ((p shr 8) and 255) + (p and 255) }
+        val kk = min(k, sorted.size)
+        val c = FloatArray(kk * 3)
+        for (j in 0 until kk) {
+            val p = argb[sorted[((j + 0.5f) * sorted.size / kk).toInt().coerceIn(0, sorted.size - 1)]]
+            c[j * 3] = ((p shr 16) and 255).toFloat(); c[j * 3 + 1] = ((p shr 8) and 255).toFloat(); c[j * 3 + 2] = (p and 255).toFloat()
+        }
+        val acc = FloatArray(kk * 4)
+        for (iter in 0 until 6) {
+            java.util.Arrays.fill(acc, 0f)
+            for (i in pts) {
+                val p = argb[i]
+                val r = ((p shr 16) and 255).toFloat(); val g = ((p shr 8) and 255).toFloat(); val b = (p and 255).toFloat()
+                var best = 0; var bd = Float.MAX_VALUE
+                for (j in 0 until kk) {
+                    val a = r - c[j * 3]; val e = g - c[j * 3 + 1]; val f = b - c[j * 3 + 2]
+                    val d = a * a + e * e + f * f
+                    if (d < bd) { bd = d; best = j }
+                }
+                acc[best * 4] += r; acc[best * 4 + 1] += g; acc[best * 4 + 2] += b; acc[best * 4 + 3] += 1f
+            }
+            for (j in 0 until kk) if (acc[j * 4 + 3] > 0f) {
+                c[j * 3] = acc[j * 4] / acc[j * 4 + 3]; c[j * 3 + 1] = acc[j * 4 + 1] / acc[j * 4 + 3]; c[j * 3 + 2] = acc[j * 4 + 2] / acc[j * 4 + 3]
+            }
+        }
+        // spread of each colour group
+        val out = FloatArray(kk * 4)
+        val sq = FloatArray(kk)
+        val cnt = IntArray(kk)
+        for (i in pts) {
+            val p = argb[i]
+            val r = ((p shr 16) and 255).toFloat(); val g = ((p shr 8) and 255).toFloat(); val b = (p and 255).toFloat()
+            var best = 0; var bd = Float.MAX_VALUE
+            for (j in 0 until kk) {
+                val a = r - c[j * 3]; val e = g - c[j * 3 + 1]; val f = b - c[j * 3 + 2]
+                val d = a * a + e * e + f * f
+                if (d < bd) { bd = d; best = j }
+            }
+            sq[best] += bd; cnt[best]++
+        }
+        for (j in 0 until kk) {
+            out[j * 4] = c[j * 3]; out[j * 4 + 1] = c[j * 3 + 1]; out[j * 4 + 2] = c[j * 3 + 2]
+            out[j * 4 + 3] = if (cnt[j] > 0) sqrt(sq[j] / cnt[j]) else 0f
+        }
+        return out
+    }
+
+    /** Keeps the connected parts of [fg] that lie mostly inside the trace and aren't tiny specks. */
+    private fun keepInside(fg: BooleanArray, inside: BooleanArray, w: Int, h: Int) {
+        val n = w * h
+        val comp = IntArray(n) { -1 }
+        val queue = IntArray(n)
+        val sizes = ArrayList<Int>()
+        val ins = ArrayList<Int>()
+        var id = 0
+        for (start in 0 until n) {
+            if (!fg[start] || comp[start] >= 0) continue
+            var qh = 0; var qt = 0
+            queue[qt++] = start; comp[start] = id
+            var size = 0; var inCount = 0
+            while (qh < qt) {
+                val p = queue[qh++]; size++; if (inside[p]) inCount++
+                val x = p % w; val y = p / w
+                if (x > 0 && fg[p - 1] && comp[p - 1] < 0) { comp[p - 1] = id; queue[qt++] = p - 1 }
+                if (x < w - 1 && fg[p + 1] && comp[p + 1] < 0) { comp[p + 1] = id; queue[qt++] = p + 1 }
+                if (y > 0 && fg[p - w] && comp[p - w] < 0) { comp[p - w] = id; queue[qt++] = p - w }
+                if (y < h - 1 && fg[p + w] && comp[p + w] < 0) { comp[p + w] = id; queue[qt++] = p + w }
+            }
+            sizes.add(size); ins.add(inCount); id++
+        }
+        val biggest = sizes.maxOrNull() ?: return
+        for (i in 0 until n) if (fg[i]) {
+            val c = comp[i]
+            if (sizes[c] < biggest * 0.01f || ins[c] < sizes[c] * 0.5f) fg[i] = false
+        }
+    }
+
+    /** Busy-background method: a small GrabCut (see the class comment). */
+    private fun snapGraphCut(argb: IntArray, w: Int, h: Int, traceX: FloatArray, traceY: FloatArray, labels: ByteArray?): ByteArray {
         // ---- work at a small size so it runs in about a second on a tablet
         val f = max(1, kotlin.math.ceil(max(w, h) / WORK_SIDE.toDouble()).toInt())
         val sw = (w + f - 1) / f

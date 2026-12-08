@@ -709,6 +709,13 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Trace tool settings: AI snap on/off and the colour tolerance used by the colour snap. Not saved. */
+    var traceAi by mutableStateOf(true)
+    var traceTolerance by mutableStateOf(30f)
+
+    /** AI result for the current trace, kept so "Snap again" with brush fixes doesn't run the AI again. */
+    private var aiConf: FloatArray? = null
+
     /** Snaps the trace ([xs], [ys] in picture pixels; null = the last one again) to the thing's edge. */
     fun traceSnap(xs: FloatArray?, ys: FloatArray?) {
         val t = trace ?: return
@@ -717,26 +724,61 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
             if (xs.size < 8) { traceNote = "That line is too short. Draw all the way around the thing."; return }
             t.traceX = xs
             t.traceY = ys
+            aiConf = null
         }
         val tx = t.traceX ?: run { traceNote = "Draw around the thing first."; return }
         val ty = t.traceY ?: return
         traceBusy = true
-        traceNote = "Finding the edge…"
+        traceNote = if (traceAi) "Finding the thing (AI)…" else "Finding the edge…"
         val labels = t.labels.copyOf()
-        viewModelScope.launch(Dispatchers.Default) {
-            val mask = try { OutlineSnapper.snap(t.pixels, t.w, t.h, tx, ty, labels) } catch (e: Throwable) { null }
-            withContext(Dispatchers.Main) {
-                traceBusy = false
-                if (trace !== t) return@withContext
-                if (mask == null) {
-                    traceNote = "Couldn't find an edge. Try drawing a bit closer to the thing."
-                } else {
-                    t.pushUndo()
-                    t.setMask(mask)
-                    traceNote = "Snapped. Fix it with Add / Remove, then tap Add as object."
+        val cached = aiConf
+        when {
+            !traceAi -> colourSnap(t, tx, ty, labels, null)
+            cached != null -> aiSnap(t, tx, ty, labels, cached)
+            else -> {
+                val box = OutlineSnapper.traceBox(tx, ty, t.w, t.h)
+                AiSegmenter.segment(t.pixels, t.w, t.h, box[0], box[1], box[2], box[3]) { conf, why ->
+                    if (trace !== t) { traceBusy = false; return@segment }
+                    if (conf == null) colourSnap(t, tx, ty, labels, why) else {
+                        aiConf = conf
+                        aiSnap(t, tx, ty, labels, conf)
+                    }
                 }
             }
         }
+    }
+
+    private fun aiSnap(t: TraceSession, tx: FloatArray, ty: FloatArray, labels: ByteArray, conf: FloatArray) {
+        viewModelScope.launch(Dispatchers.Default) {
+            val mask = try { OutlineSnapper.fromConfidence(conf, t.w, t.h, tx, ty, labels) } catch (e: Throwable) { null }
+            withContext(Dispatchers.Main) {
+                if (mask == null) colourSnap(t, tx, ty, labels, "The AI found no thing inside the line; colour snap used.")
+                else applySnap(t, mask, "Snapped (AI). Fix it with Add / Remove, then tap Add as object.")
+            }
+        }
+    }
+
+    private fun colourSnap(t: TraceSession, tx: FloatArray, ty: FloatArray, labels: ByteArray, why: String?) {
+        val tol = traceTolerance
+        viewModelScope.launch(Dispatchers.Default) {
+            val mask = try { OutlineSnapper.snap(t.pixels, t.w, t.h, tx, ty, labels, tol) } catch (e: Throwable) { null }
+            withContext(Dispatchers.Main) {
+                if (mask == null) {
+                    traceBusy = false
+                    traceNote = "Couldn't find an edge. Try drawing a bit closer to the thing."
+                } else {
+                    applySnap(t, mask, (why?.let { "$it " } ?: "") + "Snapped by colour. Change Tolerance and Snap again if needed.")
+                }
+            }
+        }
+    }
+
+    private fun applySnap(t: TraceSession, mask: ByteArray, note: String) {
+        traceBusy = false
+        if (trace !== t) return
+        t.pushUndo()
+        t.setMask(mask)
+        traceNote = note
     }
 
     fun traceBrushStart() { trace?.pushUndo() }

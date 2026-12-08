@@ -93,6 +93,16 @@ Visual quality, customization and feel matter most. Everything must be real, wor
    `TraceEditor` (TraceScreen.kt: Trace / Add / Remove tools, two-finger zoom, Pen only). "Add as object" saves the
    cut-out PNG (`ImageStore.save`) and adds a Star with it as `star.image` (`Registry.cutoutPreset`).
 
+10. (Round 2 on branch `ui-cleanup-trace`, **not yet tested by the user**): Trace tool > **AI snap** (default on):
+   `AiSegmenter` sends the area around the trace (squared, >= 512 px) to ML Kit subject segmentation
+   (`play-services-mlkit-subject-segmentation:16.0.0-beta1`, model fetched by Play services; manifest meta-data),
+   `OutlineSnapper.fromConfidence` keeps things mostly inside the trace. Colour snap (AI off or AI failed) now floods
+   the background from a ring outside the trace (`snapOnPlain`, per-colour tolerance, Tolerance slider) and only
+   falls back to the graph cut on busy backgrounds. Tested on the user's pens-on-white screenshot: colour snap gets
+   saturated pens cleanly but loses white/pale parts (why AI snap was added). `ThinSlider` replaces every Material
+   Slider. Curve picture: `bars.image` fills/strokes the curve via a BitmapShader mapped to the box corners.
+   Object/group actions moved into a long-press / right-click menu on the layer row (`layerClicks`, DropdownMenu).
+
 ## 5. Architecture (package com.example.musicvisualizer)
 - `AudioFeed` interface: `sampleRate`, `readWindow(dest)`. Implemented by `FilePlayer` (MediaCodec decode -> AudioTrack,
   mono ring buffer read at the playback head, so visuals match what is heard) and `CaptureHub` (AudioRecord via

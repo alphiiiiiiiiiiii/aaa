@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -481,12 +482,51 @@ class VisualizerRenderer {
                 Brush.linearGradient(*stops, start = start, end = end)
             }
         }
+        val thick = max(1f, h * s.num("curve.thick") / 100f)
+        val img = ImageStore.get(s.image("bars.image"))
+        if (img != null) {
+            // Curve picture: the picture is stretched over the whole (free-distorted) box and shows through the curve.
+            drawCurveWithImage(img, filled, thick, opacity, map(0f, 0f), map(w, 0f), map(w, h), map(0f, h))
+            return
+        }
         if (filled) {
             drawPath(path, brush)
         } else {
-            val thick = max(1f, h * s.num("curve.thick") / 100f)
             drawPath(path, brush, style = Stroke(width = thick, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
+    }
+
+    private val curvePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    private var curveShaderFor: android.graphics.Bitmap? = null
+    private var curveShader: android.graphics.BitmapShader? = null
+    private val curveMatrix = android.graphics.Matrix()
+
+    /** Paints [path] (the curve) with [img] mapped onto the four box corners [p0]..[p3] (clockwise from top-left). */
+    private fun DrawScope.drawCurveWithImage(
+        img: ImageBitmap, filled: Boolean, thick: Float, alpha: Float, p0: Offset, p1: Offset, p2: Offset, p3: Offset
+    ) {
+        val bmp = img.asAndroidBitmap()
+        if (curveShaderFor !== bmp) {
+            curveShaderFor = bmp
+            curveShader = android.graphics.BitmapShader(bmp, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+        }
+        val shader = curveShader ?: return
+        val bw = bmp.width.toFloat()
+        val bh = bmp.height.toFloat()
+        warpSrc[0] = 0f; warpSrc[1] = 0f; warpSrc[2] = bw; warpSrc[3] = 0f
+        warpSrc[4] = bw; warpSrc[5] = bh; warpSrc[6] = 0f; warpSrc[7] = bh
+        quad[0] = p0.x; quad[1] = p0.y; quad[2] = p1.x; quad[3] = p1.y
+        quad[4] = p2.x; quad[5] = p2.y; quad[6] = p3.x; quad[7] = p3.y
+        if (!curveMatrix.setPolyToPoly(warpSrc, 0, quad, 0, 4)) return
+        shader.setLocalMatrix(curveMatrix)
+        curvePaint.shader = shader
+        curvePaint.style = if (filled) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE
+        curvePaint.strokeWidth = thick
+        curvePaint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+        drawIntoCanvas { it.nativeCanvas.drawPath(path.asAndroidPath(), curvePaint) }
     }
 
     private fun catmull(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {

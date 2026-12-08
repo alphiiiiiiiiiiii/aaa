@@ -7,7 +7,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,7 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Slider
+
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -232,7 +237,7 @@ private fun SeekBlock(vm: VisualizerViewModel) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     if (dur > 0) {
         val shown = dragging ?: (vm.positionMs.toFloat() / dur).coerceIn(0f, 1f)
-        Slider(
+        ThinSlider(
             value = shown,
             onValueChange = { dragging = it },
             onValueChangeFinished = {
@@ -611,11 +616,16 @@ internal fun SmallButton(
     }
 }
 
-/** The layer list: groups and objects (front-most on top), add buttons and actions for the selection. */
+/** The layer list: groups and objects (front-most on top) and the add buttons. Long-press a name for its actions. */
 @Composable
 private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit, onPickImage: (String) -> Unit) {
     val scene = vm.scene
     val pick = vm.groupPick
+    // Renaming: which group (true) or object (false) and the text being typed.
+    var renaming by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    val startRename: (Boolean, Int, String) -> Unit = { isGroup, id, name -> renaming = isGroup to id; renameText = name }
+
     if (scene.objects.isEmpty()) {
         Text("Nothing on screen yet. Add something below.", color = SUBTLE, fontSize = 12.sp)
     }
@@ -623,10 +633,37 @@ private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit, onPi
     var lastGroup = -1
     scene.objects.asReversed().forEach { ob ->
         val g = scene.group(ob.groupId)
-        if (g != null && g.id != lastGroup) GroupRow(vm, g, pick)
+        if (g != null && g.id != lastGroup) GroupRow(vm, g, pick, startRename)
         lastGroup = ob.groupId
         if (g != null && !PanelMemory.flag("group-open-${g.id}", true).value) return@forEach
-        ObjectRow(vm, ob, indent = g != null, pick)
+        ObjectRow(vm, ob, indent = g != null, pick, startRename)
+    }
+
+    val target = renaming
+    if (target != null) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            fun commit() {
+                if (target.first) vm.renameGroup(target.second, renameText) else vm.renameObject(target.second, renameText)
+                renaming = null
+            }
+            BasicTextField(
+                value = renameText,
+                onValueChange = { renameText = it },
+                singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { commit() }),
+                modifier = Modifier
+                    .weight(1f)
+                    .background(Color(0x33FFFFFF), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            SmallButton("OK") { commit() }
+            Spacer(Modifier.width(4.dp))
+            SmallButton("Cancel") { renaming = null }
+        }
     }
 
     if (pick != null) {
@@ -643,68 +680,9 @@ private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit, onPi
         SmallButton("+ Sun") { vm.addSun() }
         SmallButton("+ Box bars") { vm.addBoxBars() }
         SmallButton("+ Trace from picture") { onPickImage(TRACE_SLOT) }
+        if (scene.selected != null || scene.selectedGroup != null) SmallButton("Edit on screen") { onEditOnScreen() }
     }
-
-    // Renaming: which group (true) or object (false) and the text being typed.
-    var renaming by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
-    var renameText by remember { mutableStateOf("") }
-    val group = scene.selectedGroup
-    val ob = scene.selected
-    val target = renaming
-    if (target != null) {
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(
-                value = renameText,
-                onValueChange = { renameText = it },
-                singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                cursorBrush = SolidColor(Color.White),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    if (target.first) vm.renameGroup(target.second, renameText) else vm.renameObject(target.second, renameText)
-                    renaming = null
-                }),
-                modifier = Modifier
-                    .weight(1f)
-                    .background(Color(0x33FFFFFF), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            SmallButton("OK") {
-                if (target.first) vm.renameGroup(target.second, renameText) else vm.renameObject(target.second, renameText)
-                renaming = null
-            }
-            Spacer(Modifier.width(4.dp))
-            SmallButton("Cancel") { renaming = null }
-        }
-    }
-
-    if (group != null) {
-        ButtonRow {
-            SmallButton("Edit on screen") { onEditOnScreen() }
-            SmallButton("Rename") { renaming = true to group.id; renameText = group.name }
-            SmallButton("Duplicate") { vm.duplicateGroup(group.id) }
-            SmallButton("Front") { vm.moveGroup(group.id, 1) }
-            SmallButton("Back") { vm.moveGroup(group.id, -1) }
-            SmallButton("Ungroup") { vm.ungroup(group.id) }
-            SmallButton("Delete group", danger = true) { vm.deleteGroup(group.id) }
-        }
-        Text(
-            "In Edit on screen, dragging any member moves the whole group. Tap a member in the list to edit it alone.",
-            color = SUBTLE, fontSize = 10.sp
-        )
-    } else if (ob != null) {
-        ButtonRow {
-            SmallButton("Edit on screen") { onEditOnScreen() }
-            SmallButton("Rename") { renaming = false to ob.id; renameText = ob.name }
-            SmallButton("Group…") { vm.startGroupPick() }
-            SmallButton("Duplicate") { vm.duplicateSelected() }
-            SmallButton("Front") { vm.moveSelected(1) }
-            SmallButton("Back") { vm.moveSelected(-1) }
-            SmallButton("Reset") { vm.resetSelected() }
-            SmallButton("Delete", danger = true) { vm.deleteSelected() }
-        }
-    }
+    Text("Long-press (or right-click) a name for rename, group, front/back, duplicate, reset and delete.", color = SUBTLE, fontSize = 9.sp)
 }
 
 /** A horizontally scrolling row of small buttons. */
@@ -719,67 +697,128 @@ private fun ButtonRow(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+/** Tap, long-press and right-click on a layer row. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun Modifier.layerClicks(onClick: () -> Unit, onMenu: () -> Unit): Modifier = this
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val e = awaitPointerEvent()
+                if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press && e.buttons.isSecondaryPressed) {
+                    e.changes.forEach { it.consume() }
+                    onMenu()
+                }
+            }
+        }
+    }
+    .combinedClickable(onClick = onClick, onLongClick = onMenu)
+
+/** One entry of a layer's long-press menu. */
 @Composable
-private fun GroupRow(vm: VisualizerViewModel, g: SceneGroup, pick: Set<Int>?) {
+private fun MenuEntry(label: String, danger: Boolean = false, onClick: () -> Unit) {
+    androidx.compose.material3.DropdownMenuItem(
+        text = { Text(label, fontSize = 12.sp, color = if (danger) Color(0xFFFF8A80) else Color.White) },
+        onClick = onClick,
+        modifier = Modifier.height(32.dp)
+    )
+}
+
+@Composable
+private fun GroupRow(vm: VisualizerViewModel, g: SceneGroup, pick: Set<Int>?, startRename: (Boolean, Int, String) -> Unit) {
     val scene = vm.scene
     var open by PanelMemory.flag("group-open-${g.id}", true)
+    var menu by remember { mutableStateOf(false) }
     val members = scene.members(g.id)
     val selected = scene.selectedGroupId == g.id
     val ticked = pick != null && members.all { it.id in pick }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 1.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) Color(0x66FFC107) else Color(0x22FFC107))
-            .clickable {
-                if (pick != null) members.forEach { if ((it.id in pick) == ticked) vm.togglePick(it.id) } else vm.selectGroup(g.id)
-            }
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            if (open) "▾" else "▸", color = LABEL, fontSize = 13.sp,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { open = !open }
-                .padding(horizontal = 6.dp)
-        )
-        if (pick != null) Text(if (ticked) "☑ " else "☐ ", color = LABEL, fontSize = 13.sp)
-        Text(
-            "${g.name}  (${members.size})",
-            color = if (g.visible) LABEL else Color(0xFF8A8A92),
-            fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-            modifier = Modifier.weight(1f)
-        )
-        VisibleChip(g.visible) { vm.toggleGroupVisible(g.id) }
+    Box {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 1.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (selected) Color(0x66FFC107) else Color(0x22FFC107))
+                .layerClicks(
+                    onClick = {
+                        if (pick != null) members.forEach { if ((it.id in pick) == ticked) vm.togglePick(it.id) } else vm.selectGroup(g.id)
+                    },
+                    onMenu = { if (pick == null) { vm.selectGroup(g.id); menu = true } }
+                )
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (open) "▾" else "▸", color = LABEL, fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { open = !open }
+                    .padding(horizontal = 6.dp)
+            )
+            if (pick != null) Text(if (ticked) "☑ " else "☐ ", color = LABEL, fontSize = 13.sp)
+            Text(
+                "${g.name}  (${members.size})",
+                color = if (g.visible) LABEL else Color(0xFF8A8A92),
+                fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            VisibleChip(g.visible) { vm.toggleGroupVisible(g.id) }
+        }
+        androidx.compose.material3.DropdownMenu(
+            expanded = menu, onDismissRequest = { menu = false },
+            modifier = Modifier.background(Color(0xFF26262E))
+        ) {
+            MenuEntry("Rename") { menu = false; startRename(true, g.id, g.name) }
+            MenuEntry("Duplicate") { menu = false; vm.duplicateGroup(g.id) }
+            MenuEntry("Front") { menu = false; vm.moveGroup(g.id, 1) }
+            MenuEntry("Back") { menu = false; vm.moveGroup(g.id, -1) }
+            MenuEntry("Ungroup") { menu = false; vm.ungroup(g.id) }
+            MenuEntry("Delete group", danger = true) { menu = false; vm.deleteGroup(g.id) }
+        }
     }
 }
 
 @Composable
-private fun ObjectRow(vm: VisualizerViewModel, ob: SceneObject, indent: Boolean, pick: Set<Int>?) {
+private fun ObjectRow(vm: VisualizerViewModel, ob: SceneObject, indent: Boolean, pick: Set<Int>?, startRename: (Boolean, Int, String) -> Unit) {
     val scene = vm.scene
     val selected = ob.id == scene.selectedId && scene.selectedGroupId == 0
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = if (indent) 18.dp else 0.dp, top = 1.dp, bottom = 1.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) Color(0x44FFFFFF) else Color(0x14FFFFFF))
-            .clickable { if (pick != null) vm.togglePick(ob.id) else vm.select(ob.id) }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (pick != null) Text(if (ob.id in pick) "☑ " else "☐ ", color = LABEL, fontSize = 13.sp)
-        Text(
-            ob.name,
-            color = if (ob.visible) LABEL else Color(0xFF8A8A92),
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1,
-            modifier = Modifier.weight(1f)
-        )
-        VisibleChip(ob.visible) { vm.toggleVisible(ob.id) }
+    var menu by remember { mutableStateOf(false) }
+    Box(Modifier.padding(start = if (indent) 18.dp else 0.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 1.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (selected) Color(0x44FFFFFF) else Color(0x14FFFFFF))
+                .layerClicks(
+                    onClick = { if (pick != null) vm.togglePick(ob.id) else vm.select(ob.id) },
+                    onMenu = { if (pick == null) { vm.select(ob.id); menu = true } }
+                )
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (pick != null) Text(if (ob.id in pick) "☑ " else "☐ ", color = LABEL, fontSize = 13.sp)
+            Text(
+                ob.name,
+                color = if (ob.visible) LABEL else Color(0xFF8A8A92),
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            VisibleChip(ob.visible) { vm.toggleVisible(ob.id) }
+        }
+        androidx.compose.material3.DropdownMenu(
+            expanded = menu, onDismissRequest = { menu = false },
+            modifier = Modifier.background(Color(0xFF26262E))
+        ) {
+            MenuEntry("Rename") { menu = false; startRename(false, ob.id, ob.name) }
+            MenuEntry("Group…") { menu = false; vm.startGroupPick() }
+            MenuEntry("Front") { menu = false; vm.moveSelected(1) }
+            MenuEntry("Back") { menu = false; vm.moveSelected(-1) }
+            MenuEntry("Duplicate") { menu = false; vm.duplicateSelected() }
+            MenuEntry("Reset") { menu = false; vm.resetSelected() }
+            MenuEntry("Delete", danger = true) { menu = false; vm.deleteSelected() }
+        }
     }
 }
 
@@ -843,7 +882,7 @@ private fun CompactNum(p: Param.Num, value: Float, onChange: (Float) -> Unit) {
             Text(p.label, color = LABEL, fontSize = 11.sp, lineHeight = 12.sp, maxLines = 2)
             if (p.unit.isNotBlank()) Text(p.unit.trim(), color = SUBTLE, fontSize = 9.sp, maxLines = 1)
         }
-        Slider(
+        ThinSlider(
             value = value.coerceIn(p.min, p.max),
             onValueChange = onChange,
             valueRange = p.min..p.max,
@@ -877,7 +916,7 @@ private fun NumControl(p: Param.Num, value: Float, onChange: (Float) -> Unit) {
                 Text(p.unit, color = SUBTLE, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
             }
         }
-        Slider(
+        ThinSlider(
             value = value.coerceIn(p.min, p.max),
             onValueChange = onChange,
             valueRange = p.min..p.max
@@ -993,11 +1032,11 @@ private fun ColorControl(p: Param.ColorPick, key: String, argb: Int, onChange: (
             onChange(android.graphics.Color.HSVToColor(floatArrayOf(h, sat, v)))
         }
         Text("Hue", color = SUBTLE, fontSize = 11.sp)
-        Slider(value = hsv[0], onValueChange = { fromHsv(it, hsv[1], hsv[2]) }, valueRange = 0f..360f)
+        ThinSlider(value = hsv[0], onValueChange = { fromHsv(it, hsv[1], hsv[2]) }, valueRange = 0f..360f)
         Text("Saturation", color = SUBTLE, fontSize = 11.sp)
-        Slider(value = hsv[1], onValueChange = { fromHsv(hsv[0], it, hsv[2]) }, valueRange = 0f..1f)
+        ThinSlider(value = hsv[1], onValueChange = { fromHsv(hsv[0], it, hsv[2]) }, valueRange = 0f..1f)
         Text("Brightness", color = SUBTLE, fontSize = 11.sp)
-        Slider(value = hsv[2], onValueChange = { fromHsv(hsv[0], hsv[1], it) }, valueRange = 0f..1f)
+        ThinSlider(value = hsv[2], onValueChange = { fromHsv(hsv[0], hsv[1], it) }, valueRange = 0f..1f)
     }
 }
 
@@ -1088,4 +1127,58 @@ object PanelMemory {
             override fun component1(): Boolean = value
             override fun component2(): (Boolean) -> Unit = { value = it }
         }
+}
+
+/**
+ * A thin slider (2 dp track, small knob) that takes little room in the panel. Tap or drag sideways to set it;
+ * vertical drags still scroll the panel.
+ */
+@Composable
+internal fun ThinSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    val change by androidx.compose.runtime.rememberUpdatedState(onValueChange)
+    val finished by androidx.compose.runtime.rememberUpdatedState(onValueChangeFinished)
+    val range by androidx.compose.runtime.rememberUpdatedState(valueRange)
+    val knob = 6.dp
+    fun valueAt(x: Float, width: Float, knobPx: Float): Float {
+        val t = ((x - knobPx) / max(1f, width - 2f * knobPx)).coerceIn(0f, 1f)
+        return range.start + t * (range.endInclusive - range.start)
+    }
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(18.dp)
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = {
+                    change(valueAt(it.x, size.width.toFloat(), knob.toPx()))
+                    finished?.invoke()
+                })
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { change(valueAt(it.x, size.width.toFloat(), knob.toPx())) },
+                    onDragEnd = { finished?.invoke() },
+                    onDragCancel = { finished?.invoke() },
+                    onHorizontalDrag = { ch, _ ->
+                        ch.consume()
+                        change(valueAt(ch.position.x, size.width.toFloat(), knob.toPx()))
+                    }
+                )
+            }
+    ) {
+        val k = knob.toPx()
+        val y = size.height / 2f
+        val span = (valueRange.endInclusive - valueRange.start).takeIf { it != 0f } ?: 1f
+        val t = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+        val x = k + t * (size.width - 2f * k)
+        val track = 2.dp.toPx()
+        drawLine(Color(0x55FFFFFF), Offset(k, y), Offset(size.width - k, y), strokeWidth = track)
+        drawLine(Color(0xFF4DA3FF), Offset(k, y), Offset(x, y), strokeWidth = track)
+        drawCircle(Color.White, radius = k, center = Offset(x, y))
+    }
 }

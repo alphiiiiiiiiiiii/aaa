@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Slider
+
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -77,6 +77,7 @@ fun TraceEditor(vm: VisualizerViewModel, t: TraceSession) {
             SmallButton("Remove", selected = tool == 2) { tool = 2 }
             SmallButton("Snap again", enabled = !vm.traceBusy && t.traceX != null) { vm.traceSnap(null, null) }
             SmallButton("Undo", enabled = t.canUndo && !vm.traceBusy) { vm.traceUndo() }
+            SmallButton("AI snap", selected = vm.traceAi) { vm.traceAi = !vm.traceAi }
             SmallButton("Pen only", selected = penOnly) { penOnly = !penOnly }
             SmallButton("Fit") { zoom = 1f; panX = 0f; panY = 0f }
             SmallButton("Cancel", danger = true) { vm.traceCancel() }
@@ -84,7 +85,14 @@ fun TraceEditor(vm: VisualizerViewModel, t: TraceSession) {
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Brush", color = Color.White, fontSize = 10.sp, modifier = Modifier.width(40.dp))
-            Slider(value = brushDp, onValueChange = { brushDp = it }, valueRange = 3f..80f, modifier = Modifier.width(200.dp))
+            ThinSlider(value = brushDp, onValueChange = { brushDp = it }, valueRange = 3f..80f, modifier = Modifier.width(200.dp))
+            if (!vm.traceAi) {
+                Text("Tolerance", color = Color.White, fontSize = 10.sp, modifier = Modifier.padding(start = 8.dp).width(56.dp))
+                ThinSlider(
+                    value = vm.traceTolerance, onValueChange = { vm.traceTolerance = it }, valueRange = 0f..100f,
+                    modifier = Modifier.width(160.dp)
+                )
+            }
             Text(
                 vm.traceNote, color = Color(0xFFB8B8C0), fontSize = 10.sp, maxLines = 2,
                 modifier = Modifier.padding(start = 8.dp)
