@@ -95,6 +95,11 @@ fun VisualizerScreen(vm: VisualizerViewModel) {
         }
     }
 
+    if (vm.motionLab) {
+        MotionLabScreen(vm)
+        return
+    }
+
     DisposableEffect(vm.isPlaying, vm.capturing) {
         view.keepScreenOn = vm.isPlaying || vm.capturing
         onDispose { view.keepScreenOn = false }

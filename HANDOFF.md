@@ -149,3 +149,20 @@ The user will keep refining the app, so keep every change small and in its obvio
 - **Never** rename an existing key without migrating it: saved scenes use the keys (unknown keys are dropped on load).
 - Type-check in the sandbox (see project memory) before delivering; the user's GitHub Actions build is the real test.
 
+
+## 10. Motion lab prototype (branch motion-lab, package `motion`)
+A separate full-screen "✦ Motion lab" (button next to Capture) that plays a 20 s demo scene ("Pastel dawn") using every
+motion engine, with on/off chips per engine, a timeline, a Debug overlay and MP4 export. The main visualizer is untouched.
+Shared operations (reuse these; don't write second versions):
+- Time engine / Keyframe engine (`TimeEngine.kt`): `Ease`, `progress`, `presence`, `Track`/`Key`, `MorphState.to` (Morph scenes), `stagger`, `lerpColor`.
+- Random engine (`RandomEngine.kt`): `Rnd.f/range` (seeded), `Rnd.noise/noise2`, `Rnd.wiggle`.
+- Wave engine (`WaveEngine.kt`): `Ripples` (launch/push/rings), `travellingWave`.
+- Physics engine (`PhysicsEngine.kt`): `Spring`, `Bodies` (gravity, bounce, collisions, `launchAll` = music as force).
+- Particle engine (`ParticleEngine.kt`): `Emitter` (pure function of time), `Bursts`, `ParticleDraw` (dot/sparkle/drop/PNG).
+- Path spacing (`PathSpacing.kt`): `place` (even spacing, facing the path), `drawPart` (draw-on).
+- Effects engine (`EffectsEngine.kt`): `Glow`, `LightRays` (god rays blocked by anything drawn into its mask), `Grade` (color grade), `FilmFinish` (grain, vignette, light leak, letterbox).
+- 3D (`Camera3D.kt`): `project`, `layer`, `drawMesh`, meshes `needle`/`cube`. Chaos (`Chaos.kt`): `Attractor` (Clifford).
+- Text animators (`TextAnimator.kt`): `WordLine` (word-by-word + jumping highlight box), `Typewriter`.
+- Export engine (`MotionExporter.kt`): renders any `MotionScene` to H.264 MP4 (Movies/MusicVisualizer), video only.
+- `MotionAudio` copies the Audio engine's levels; `MotionAudio.Offline` reads Song analysis for exact export audio; `synthetic` = test beat.
+- `MotionScene` interface: `reset`, `step` (simulated parts), `draw(canvas, w, h, t)`; same code draws preview and export.

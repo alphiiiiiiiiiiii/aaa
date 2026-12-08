@@ -266,6 +266,7 @@ private fun SourceBlock(vm: VisualizerViewModel, onOpenFile: () -> Unit, onToggl
         SmallButton("Open file") { onOpenFile() }
         SmallButton(if (vm.isPlaying) "Pause" else "Play", enabled = vm.fileName != null && !vm.capturing) { vm.togglePlay() }
         SmallButton(if (vm.capturing) "Stop capturing" else "Capture other apps") { onToggleCapture() }
+        SmallButton("✦ Motion lab") { vm.openMotionLab() }
     }
     if (vm.fileName != null && !vm.capturing) SeekBlock(vm)
     Registry.playback.forEach { ParamControl(it, vm.scene.background, vm, {}) }
@@ -587,7 +588,7 @@ private fun TabChips(labels: List<String>, selected: Int, accent: Color, onSelec
 
 /** A small rounded text button, so rows of actions fit without wrapping. */
 @Composable
-private fun SmallButton(label: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+internal fun SmallButton(label: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(16.dp))

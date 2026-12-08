@@ -159,6 +159,45 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pause() = player.pause()
 
+    // ---- Motion lab (prototype of the motion graphics engines) ----
+
+    val lab = com.example.musicvisualizer.motion.MotionLab()
+    var motionLab by mutableStateOf(false)
+        private set
+
+    /** The analyzed song, if any (Export engine reads it for exact, repeatable audio). */
+    val songAnalysis: SongAnalysis? get() = analysis
+
+    fun openMotionLab() {
+        // The scene starts where the song currently is, so the user can pick a part (e.g. the chorus) first.
+        lab.songStartSec = if (currentUri != null && !CaptureHub.isCapturing) player.positionSec else 0.0
+        lab.seek(0.0)
+        lab.playing = true
+        motionLab = true
+        labSyncSong()
+    }
+
+    fun closeMotionLab() { motionLab = false }
+
+    /** Scene time from the playing song, so picture and sound stay locked together (null = no song playing). */
+    fun labSongTime(): Double? =
+        if (currentUri != null && !CaptureHub.isCapturing && player.isPlaying) player.positionSec - lab.songStartSec else null
+
+    fun labSeek(t: Double) { lab.seek(t); labSyncSong() }
+
+    fun labTogglePlay() {
+        lab.playing = !lab.playing
+        if (lab.playing) labSyncSong() else if (player.isPlaying) player.pause()
+    }
+
+    /** Puts the song at the scene's current moment and plays it (when a song is open and the lab is playing). */
+    private fun labSyncSong() {
+        val uri = currentUri ?: return
+        if (CaptureHub.isCapturing || !lab.playing) return
+        errorText = null
+        player.start(uri, ((lab.songStartSec + lab.t) * 1000).toLong(), play = true)
+    }
+
     // ---- Scene editing ----
 
     private fun changed(new: Scene) {
