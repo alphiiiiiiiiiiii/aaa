@@ -74,6 +74,7 @@ object Registry {
         ),
         Section(
             "Box: bars", listOf(
+                Param.Choice("bars.style", "Shape", listOf("Boxes", "Curve"), 0),
                 Param.Choice("bars.align", "Bars grow from", listOf("Bottom edge", "Middle", "Top edge"), 0),
                 Param.Num("bars.gap", "Gap between bars", 0f, 80f, 30f, "%"),
                 Param.Num("bars.maxHeight", "Maximum height", 10f, 100f, 92f, "% of box"),
@@ -115,11 +116,18 @@ object Registry {
             )
         ),
         Section(
+            "Curve", listOf(
+                Param.Choice("curve.mode", "Curve style", listOf("Line", "Filled", "Mirrored line", "Mirrored filled"), 0),
+                Param.Num("curve.thick", "Line thickness", 0.2f, 20f, 3f, "% of box", 1),
+                Param.Num("curve.smooth", "Smoothness", 0f, 100f, 30f, "%"),
+            ),
+            "bars.style", 1
+        ),
+        Section(
             "Custom image", listOf(
                 Param.ImageSlot("bars.image", "Bar image (replaces the bars)"),
                 Param.Choice("bars.imageMode", "Image behavior", listOf("Stretch", "Scale (keep ratio)", "Ride on top"), 1),
                 Param.Num("bars.imageScale", "Image size", 0.2f, 3f, 1f, "×", 2),
-                Param.Toggle("bars.tint", "Tint image with bar color", false),
             )
         ),
         response("bars", 35f, 220f, null),
@@ -145,7 +153,6 @@ object Registry {
         Section(
             "Appearance", listOf(
                 Param.ImageSlot("star.image", "Custom image (replaces the core)"),
-                Param.Toggle("star.tint", "Tint image with color", false),
                 Param.ColorPick("star.color", "Color", WHITE),
                 Param.Num("star.opacity", "Opacity", 0.1f, 1f, 1f, "", 2),
             )
@@ -193,7 +200,6 @@ object Registry {
                 Param.ImageSlot("rays.image", "Ray image (replaces each ray)"),
                 Param.Choice("rays.imageFit", "Image fit", listOf("Stretch to length", "Keep ratio"), 0),
                 Param.Num("rays.imgWidth", "Image width", 1f, 40f, 6f, "%", 1),
-                Param.Toggle("rays.tint", "Tint image with ray color", false),
             ),
             "rays.on"
         ),
@@ -277,7 +283,6 @@ object Registry {
         Param.Toggle("el.cover", "Cover the original under the piece", true),
         Param.ColorPick("el.coverColor", "Cover color", 0xFFFCFCFC.toInt()),
         Param.ImageSlot("el.image", "Own image (replaces the drawing)"),
-        Param.Toggle("el.tint", "Tint own image with color", false),
         Param.ColorPick("el.color", "Color", 0xFF464646.toInt()),
         Param.Num("el.opacity", "Opacity", 0f, 1f, 1f, "", 2),
         Param.Num("el.stroke", "Icon line thickness", 2f, 20f, 8f, "%", 1),
@@ -307,6 +312,24 @@ object Registry {
     val uiTools: List<Param> = listOf(
         Param.Num("ui.splitDetail", "Detail (finds fainter parts)", 0f, 100f, 50f),
         Param.Num("ui.splitJoin", "Join nearby parts", 0f, 100f, 20f),
+    )
+
+    /**
+     * Positions that are set by dragging on screen (Edit mode) only. They are still saved and used,
+     * but the panel shows no slider for them.
+     */
+    val handPlaced: Set<String> = setOf(
+        "star.x", "star.y", "ui.x", "ui.y", "el.x", "el.y", "fb.x", "fb.y",
+        "box.tlx", "box.tly", "box.trx", "box.try", "box.brx", "box.bry", "box.blx", "box.bly",
+    )
+
+    /** Starting values for an object made with the Trace tool: a Star whose core is the cut-out picture. */
+    val cutoutPreset: Map<String, Float> = mapOf(
+        "rays.on" to 0f,
+        "star.minSize" to 30f,
+        "star.maxSize" to 34f,
+        "star.glow" to 0.25f,
+        "star.beat" to 0.3f,
     )
 
     /** Settings kept but never shown as controls. */
@@ -473,8 +496,10 @@ data class Settings(
 /** Where bars sit and which frequency they follow. Shared by drawing, the settings panel and on-screen dragging. */
 object BarLayout {
     /** Frequency position (0 = lowest, 1 = highest) of bar [j] of [n] for a frequency order choice. */
-    fun freqPos(order: Int, j: Int, n: Int): Float {
-        val t = (j + 0.5f) / n
+    fun freqPos(order: Int, j: Int, n: Int): Float = freqPosAt(order, (j + 0.5f) / n)
+
+    /** Frequency position at [t] (0 = left end, 1 = right end) for a frequency order choice. */
+    fun freqPosAt(order: Int, t: Float): Float {
         return when (order) {
             1 -> kotlin.math.abs(t * 2f - 1f)
             2 -> 1f - kotlin.math.abs(t * 2f - 1f)
@@ -501,4 +526,55 @@ object BarLayout {
 
     /** The four box corners in % of the screen: top-left, top-right, bottom-right, bottom-left. */
     val CORNER_KEYS = listOf("box.tl", "box.tr", "box.br", "box.bl")
+}
+
+/**
+ * Moving a whole object on screen (shared by Edit mode dragging and group dragging).
+ * Every object type keeps its position in different settings; this is the one place that knows them.
+ */
+object Placement {
+    /** The values that move object [s] by ([px], [py]) % of the screen. Shapes are kept. */
+    fun offset(s: Settings, px: Float, py: Float): Map<String, Float> {
+        val out = HashMap<String, Float>()
+        fun move(key: String, base: Float, d: Float) {
+            val p = Registry.paramFor(key) as? Param.Num
+            out[key] = if (p == null) base + d else (base + d).coerceIn(p.min, p.max)
+        }
+        when (s.mode) {
+            Mode.STAR -> {
+                move("star.x", s.num("star.x"), px)
+                move("star.y", s.num("star.y"), py)
+            }
+            Mode.UI -> {
+                move("ui.x", s.num("ui.x"), px)
+                move("ui.y", s.num("ui.y"), py)
+            }
+            Mode.BARS -> if (s.choice("bars.layout") == 1) {
+                val n = BarLayout.count(s)
+                var ax = px
+                var ay = py
+                for (j in 0 until n) {
+                    ax = (BarLayout.x(s, j, n) + ax).coerceIn(-50f, 150f) - BarLayout.x(s, j, n)
+                    ay = (BarLayout.y(s, j) + ay).coerceIn(-50f, 150f) - BarLayout.y(s, j)
+                }
+                for (j in 0 until n) {
+                    out[BarLayout.key("fb.x", j)] = BarLayout.x(s, j, n) + ax
+                    out[BarLayout.key("fb.y", j)] = BarLayout.y(s, j) + ay
+                }
+            } else {
+                // Shift the whole box, but only as far as every corner can go, so its shape is kept.
+                var ax = px
+                var ay = py
+                for (k in BarLayout.CORNER_KEYS) {
+                    ax = (s.num("${k}x") + ax).coerceIn(-50f, 150f) - s.num("${k}x")
+                    ay = (s.num("${k}y") + ay).coerceIn(-50f, 150f) - s.num("${k}y")
+                }
+                for (k in BarLayout.CORNER_KEYS) {
+                    out["${k}x"] = s.num("${k}x") + ax
+                    out["${k}y"] = s.num("${k}y") + ay
+                }
+            }
+        }
+        return out
+    }
 }

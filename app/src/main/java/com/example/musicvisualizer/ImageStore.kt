@@ -94,6 +94,11 @@ object ImageStore {
             )
         }
 
+        return save(context, bmp, slot)
+    }
+
+    /** Saves [bmp] as a PNG in the app's image folder (transparency kept) and returns its path. */
+    fun save(context: Context, bmp: Bitmap, slot: String): String {
         val dir = File(context.filesDir, "images").apply { mkdirs() }
         val file = File(dir, "${slot.replace(Regex("[^A-Za-z0-9]"), "_")}_${System.currentTimeMillis()}.png")
         FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }

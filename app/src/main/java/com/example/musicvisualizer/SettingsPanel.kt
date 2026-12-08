@@ -96,11 +96,11 @@ fun PanelBody(
     }
 
     AccentCard(Color(0xFFFFC107), "Objects", "objects", true) {
-        ObjectList(vm, onEditOnScreen)
+        ObjectList(vm, onEditOnScreen, onPickImage)
     }
 
     val sel = scene.selected
-    if (sel != null) {
+    if (sel != null && scene.selectedGroupId == 0) {
         when (sel.settings.mode) {
             Mode.UI -> AppUiPanel(vm, sel, onPickImage, onEditOnScreen)
             else -> ObjectTabsCard(vm, sel, onPickImage, onEditOnScreen)
@@ -108,7 +108,7 @@ fun PanelBody(
     }
 
     AccentCard(Color(0xFF9575CD), "Background, levels & panel", "global", false) {
-        var tab by rememberSaveable("global-tab") { mutableStateOf(0) }
+        var tab by PanelMemory.int("global-tab", 0)
         TabChips(listOf("Background", "Audio levels", "Panel"), tab, Color(0xFF9575CD)) { tab = it }
         when (tab) {
             0 -> {
@@ -148,7 +148,7 @@ private val STAR_TABS = listOf(
 )
 private val BAR_TABS = listOf(
     "Layout" to listOf("Bar layout", "Box: bars", "Box: corners (free distort)", "Free bars: all bars"),
-    "Look" to listOf("Look", "Custom image"),
+    "Look" to listOf("Look", "Curve", "Custom image"),
     "React" to listOf("Audio response"),
     "One bar" to emptyList(),
 )
@@ -167,7 +167,7 @@ private fun ObjectTabsCard(
     val accent = if (s.mode == Mode.BARS) Color(0xFF4DA3FF) else Color(0xFFFF8A3D)
 
     AccentCard(accent, sel.name, "${sel.id}-tabs", true) {
-        var tab by rememberSaveable("${sel.id}-tab") { mutableStateOf(0) }
+        var tab by PanelMemory.int("${sel.id}-tab", 0)
         val t = tab.coerceIn(0, tabs.size - 1)
         TabChips(tabs.map { it.first }, t, accent) { tab = it }
         val (name, titles) = tabs[t]
@@ -197,7 +197,7 @@ private fun AccentCard(
     accent: Color, title: String, id: String, startOpen: Boolean,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    var open by rememberSaveable(id) { mutableStateOf(startOpen) }
+    var open by PanelMemory.flag("card-$id", startOpen)
     Column(
         Modifier
             .fillMaxWidth()
@@ -311,7 +311,7 @@ private fun SingleBar(
         }
     }
     if (free) {
-        Registry.perBarPosition.forEach { p ->
+        Registry.perBarPosition.filter { it.key !in Registry.handPlaced }.forEach { p ->
             val value = when (p.key) {
                 "fb.x" -> BarLayout.x(s, j, n)
                 "fb.y" -> BarLayout.y(s, j)
@@ -364,7 +364,7 @@ private fun AppUiPanel(vm: VisualizerViewModel, sel: SceneObject, onPickImage: (
     val ref = ImageStore.get(s.image("ui.ref"))
 
     AccentCard(Color(0xFF26A69A), "${sel.name}: setup", "${sel.id}-uisetup", true) {
-        var tab by rememberSaveable("${sel.id}-setuptab") { mutableStateOf(0) }
+        var tab by PanelMemory.int("${sel.id}-setuptab", 0)
         TabChips(UI_SETUP_TABS, tab, Color(0xFF26A69A)) { tab = it }
         when (tab) {
             0 -> {
@@ -441,7 +441,7 @@ private fun ElementsEditor(
         color = LABEL, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)
     )
 
-    var tab by rememberSaveable("${sel.id}-eltab") { mutableStateOf(0) }
+    var tab by PanelMemory.int("${sel.id}-eltab", 0)
     TabChips(ELEMENT_TABS, tab, Color(0xFFEC407A)) { tab = it }
     Registry.perElement.forEach { p ->
         if (elementTab(p.key) != tab) return@forEach
@@ -450,7 +450,7 @@ private fun ElementsEditor(
             "el.text", "el.bold" -> kind == 4
             "el.cropL", "el.cropT", "el.cropR", "el.cropB", "el.cover" -> kind == 5
             "el.coverColor" -> kind == 5 && s.flag(k("el.cover"))
-            "el.image", "el.tint", "el.color", "el.x", "el.y", "el.size", "el.activeOn" -> kind != 5
+            "el.image", "el.color", "el.size", "el.activeOn" -> kind != 5
             "el.h" -> kind == 2 || kind == 3 || kind == 4
             "el.corner" -> kind == 2
             "el.freq" -> s.choice(k("el.follow")) == 5
@@ -559,12 +559,12 @@ private fun IconGrid(selected: Int, onPick: (Int) -> Unit) {
 
 /** A row of tabs; the chosen one is filled with [accent]. */
 @Composable
-private fun TabChips(labels: List<String>, selected: Int, accent: Color, onSelect: (Int) -> Unit) {
+internal fun TabChips(labels: List<String>, selected: Int, accent: Color, onSelect: (Int) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(bottom = 6.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .padding(bottom = 4.dp)
+            .clip(RoundedCornerShape(6.dp))
             .background(Color(0x22FFFFFF))
     ) {
         labels.forEachIndexed { i, label ->
@@ -573,11 +573,11 @@ private fun TabChips(labels: List<String>, selected: Int, accent: Color, onSelec
                     .weight(1f)
                     .background(if (i == selected) accent.copy(alpha = 0.85f) else Color.Transparent)
                     .clickable { onSelect(i) }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    label, color = LABEL, fontSize = 12.sp,
+                    label, color = LABEL, fontSize = 9.sp, lineHeight = 11.sp,
                     fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1
                 )
             }
@@ -587,85 +587,117 @@ private fun TabChips(labels: List<String>, selected: Int, accent: Color, onSelec
 
 /** A small rounded text button, so rows of actions fit without wrapping. */
 @Composable
-private fun SmallButton(label: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+internal fun SmallButton(
+    label: String, enabled: Boolean = true, danger: Boolean = false, selected: Boolean = false, onClick: () -> Unit
+) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(
                 when {
                     !enabled -> Color(0x14FFFFFF)
+                    selected -> Color(0xCC4DA3FF)
                     danger -> Color(0x55FF5252)
                     else -> Color(0x3390CAF9)
                 }
             )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
     ) {
-        Text(label, color = if (enabled) LABEL else Color(0xFF777780), fontSize = 12.sp, maxLines = 1)
+        Text(
+            label, color = if (enabled) LABEL else Color(0xFF777780), fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+        )
     }
 }
 
+/** The layer list: groups and objects (front-most on top), add buttons and actions for the selection. */
 @Composable
-private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit) {
+private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit, onPickImage: (String) -> Unit) {
     val scene = vm.scene
+    val pick = vm.groupPick
     if (scene.objects.isEmpty()) {
         Text("Nothing on screen yet. Add something below.", color = SUBTLE, fontSize = 12.sp)
     }
-    // Front-most object on top of the list, like layers in a photo editor.
+    // Front-most object on top of the list, like layers in a photo editor. A group's header comes before its members.
+    var lastGroup = -1
     scene.objects.asReversed().forEach { ob ->
-        val selected = ob.id == scene.selectedId
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 1.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (selected) Color(0x44FFFFFF) else Color(0x14FFFFFF))
-                .clickable { vm.select(ob.id) }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                ob.name,
-                color = if (ob.visible) LABEL else Color(0xFF8A8A92),
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 1,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                if (ob.visible) "shown" else "hidden",
-                color = if (ob.visible) SUBTLE else Color(0xFFFF8A80),
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { vm.toggleVisible(ob.id) }
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            )
-        }
+        val g = scene.group(ob.groupId)
+        if (g != null && g.id != lastGroup) GroupRow(vm, g, pick)
+        lastGroup = ob.groupId
+        if (g != null && !PanelMemory.flag("group-open-${g.id}", true).value) return@forEach
+        ObjectRow(vm, ob, indent = g != null, pick)
     }
-    Row(
-        Modifier
-            .horizontalScroll(rememberScrollState())
-            .padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("Add", color = SUBTLE, fontSize = 11.sp)
-        SmallButton("+ Star") { vm.addStar() }
+
+    if (pick != null) {
+        Text("Tick the objects that go into the new group.", color = SUBTLE, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        ButtonRow {
+            SmallButton("Make group (${pick.size})", enabled = pick.isNotEmpty()) { vm.makeGroup() }
+            SmallButton("Cancel") { vm.cancelGroupPick() }
+        }
+        return
+    }
+
+    ButtonRow {
+        Text("Add", color = SUBTLE, fontSize = 9.sp)
         SmallButton("+ Sun") { vm.addSun() }
         SmallButton("+ Box bars") { vm.addBoxBars() }
-        SmallButton("+ Free bars") { vm.addFreeBars() }
-        SmallButton("+ App UI") { vm.addAppUi() }
-        SmallButton("+ Samsung Notes") { vm.addSamsungNotes() }
+        SmallButton("+ Trace from picture") { onPickImage(TRACE_SLOT) }
     }
-    if (scene.selected != null) {
-        Row(
-            Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+
+    // Renaming: which group (true) or object (false) and the text being typed.
+    var renaming by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    val group = scene.selectedGroup
+    val ob = scene.selected
+    val target = renaming
+    if (target != null) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(
+                value = renameText,
+                onValueChange = { renameText = it },
+                singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (target.first) vm.renameGroup(target.second, renameText) else vm.renameObject(target.second, renameText)
+                    renaming = null
+                }),
+                modifier = Modifier
+                    .weight(1f)
+                    .background(Color(0x33FFFFFF), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            SmallButton("OK") {
+                if (target.first) vm.renameGroup(target.second, renameText) else vm.renameObject(target.second, renameText)
+                renaming = null
+            }
+            Spacer(Modifier.width(4.dp))
+            SmallButton("Cancel") { renaming = null }
+        }
+    }
+
+    if (group != null) {
+        ButtonRow {
             SmallButton("Edit on screen") { onEditOnScreen() }
+            SmallButton("Rename") { renaming = true to group.id; renameText = group.name }
+            SmallButton("Duplicate") { vm.duplicateGroup(group.id) }
+            SmallButton("Front") { vm.moveGroup(group.id, 1) }
+            SmallButton("Back") { vm.moveGroup(group.id, -1) }
+            SmallButton("Ungroup") { vm.ungroup(group.id) }
+            SmallButton("Delete group", danger = true) { vm.deleteGroup(group.id) }
+        }
+        Text(
+            "In Edit on screen, dragging any member moves the whole group. Tap a member in the list to edit it alone.",
+            color = SUBTLE, fontSize = 10.sp
+        )
+    } else if (ob != null) {
+        ButtonRow {
+            SmallButton("Edit on screen") { onEditOnScreen() }
+            SmallButton("Rename") { renaming = false to ob.id; renameText = ob.name }
+            SmallButton("Group…") { vm.startGroupPick() }
             SmallButton("Duplicate") { vm.duplicateSelected() }
             SmallButton("Front") { vm.moveSelected(1) }
             SmallButton("Back") { vm.moveSelected(-1) }
@@ -675,12 +707,102 @@ private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit) {
     }
 }
 
+/** A horizontally scrolling row of small buttons. */
+@Composable
+private fun ButtonRow(content: @Composable () -> Unit) {
+    Row(
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) { content() }
+}
+
+@Composable
+private fun GroupRow(vm: VisualizerViewModel, g: SceneGroup, pick: Set<Int>?) {
+    val scene = vm.scene
+    var open by PanelMemory.flag("group-open-${g.id}", true)
+    val members = scene.members(g.id)
+    val selected = scene.selectedGroupId == g.id
+    val ticked = pick != null && members.all { it.id in pick }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 1.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Color(0x66FFC107) else Color(0x22FFC107))
+            .clickable {
+                if (pick != null) members.forEach { if ((it.id in pick) == ticked) vm.togglePick(it.id) } else vm.selectGroup(g.id)
+            }
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            if (open) "▾" else "▸", color = LABEL, fontSize = 13.sp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { open = !open }
+                .padding(horizontal = 6.dp)
+        )
+        if (pick != null) Text(if (ticked) "☑ " else "☐ ", color = LABEL, fontSize = 13.sp)
+        Text(
+            "${g.name}  (${members.size})",
+            color = if (g.visible) LABEL else Color(0xFF8A8A92),
+            fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        VisibleChip(g.visible) { vm.toggleGroupVisible(g.id) }
+    }
+}
+
+@Composable
+private fun ObjectRow(vm: VisualizerViewModel, ob: SceneObject, indent: Boolean, pick: Set<Int>?) {
+    val scene = vm.scene
+    val selected = ob.id == scene.selectedId && scene.selectedGroupId == 0
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = if (indent) 18.dp else 0.dp, top = 1.dp, bottom = 1.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Color(0x44FFFFFF) else Color(0x14FFFFFF))
+            .clickable { if (pick != null) vm.togglePick(ob.id) else vm.select(ob.id) }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (pick != null) Text(if (ob.id in pick) "☑ " else "☐ ", color = LABEL, fontSize = 13.sp)
+        Text(
+            ob.name,
+            color = if (ob.visible) LABEL else Color(0xFF8A8A92),
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        VisibleChip(ob.visible) { vm.toggleVisible(ob.id) }
+    }
+}
+
+@Composable
+private fun VisibleChip(visible: Boolean, onClick: () -> Unit) {
+    Text(
+        if (visible) "shown" else "hidden",
+        color = if (visible) SUBTLE else Color(0xFFFF8A80),
+        fontSize = 10.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+    )
+}
+
 /** One control. [key] is normally the setting's own key; for a single bar it is e.g. "fb.color#3". */
 @Composable
 private fun ParamControl(
     p: Param, s: Settings, vm: VisualizerViewModel, onPickImage: (String) -> Unit, key: String = p.key,
     compact: Boolean = false
 ) {
+    if (p.key in Registry.handPlaced) return // placed by dragging on screen instead
     when (p) {
         is Param.Num -> if (compact) CompactNum(p, s.num(key)) { vm.setNum(key, it) } else NumControl(p, s.num(key)) { vm.setNum(key, it) }
         is Param.Choice -> if (compact) {
@@ -739,9 +861,7 @@ private fun CompactChoice(p: Param.Choice, value: Int, onChange: (Int) -> Unit) 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(p.label, color = LABEL, fontSize = 11.sp, lineHeight = 12.sp, maxLines = 2, modifier = Modifier.width(92.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            p.options.forEachIndexed { i, option ->
-                FilterChip(selected = value == i, onClick = { onChange(i) }, label = { Text(option, fontSize = 11.sp) })
-            }
+            p.options.forEachIndexed { i, option -> SmallButton(option, selected = value == i) { onChange(i) } }
         }
     }
 }
@@ -824,13 +944,7 @@ private fun ChoiceControl(p: Param.Choice, value: Int, onChange: (Int) -> Unit) 
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            p.options.forEachIndexed { i, option ->
-                FilterChip(
-                    selected = value == i,
-                    onClick = { onChange(i) },
-                    label = { Text(option, fontSize = 12.sp) }
-                )
-            }
+            p.options.forEachIndexed { i, option -> SmallButton(option, selected = value == i) { onChange(i) } }
         }
     }
 }
@@ -948,4 +1062,30 @@ private fun MeterRow(label: String, vm: VisualizerViewModel, color: Color, read:
 private fun formatTime(ms: Long): String {
     val s = ms / 1000
     return "%d:%02d".format(s / 60, s % 60)
+}
+
+/**
+ * Remembers which cards are open and which tabs are chosen while the panel is hidden, so the panel comes back
+ * exactly as it was left. (Compose forgets state of hidden parts of the screen, so it is kept here instead.)
+ */
+object PanelMemory {
+    private val values = androidx.compose.runtime.mutableStateMapOf<String, Int>()
+
+    fun int(key: String, default: Int): androidx.compose.runtime.MutableState<Int> =
+        object : androidx.compose.runtime.MutableState<Int> {
+            override var value: Int
+                get() = values[key] ?: default
+                set(v) { values[key] = v }
+            override fun component1(): Int = value
+            override fun component2(): (Int) -> Unit = { value = it }
+        }
+
+    fun flag(key: String, default: Boolean): androidx.compose.runtime.MutableState<Boolean> =
+        object : androidx.compose.runtime.MutableState<Boolean> {
+            override var value: Boolean
+                get() = (values[key] ?: if (default) 1 else 0) == 1
+                set(v) { values[key] = if (v) 1 else 0 }
+            override fun component1(): Boolean = value
+            override fun component2(): (Boolean) -> Unit = { value = it }
+        }
 }

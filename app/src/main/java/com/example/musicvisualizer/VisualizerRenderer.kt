@@ -12,7 +12,9 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -32,6 +34,7 @@ import kotlin.math.sin
 import androidx.compose.ui.graphics.lerp as lerpColor
 
 private const val MAX_RAYS = 180
+private const val CURVE_STEPS = 8
 private const val DEG = 0.017453292f
 
 private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
@@ -157,7 +160,7 @@ class VisualizerRenderer {
         beat = a.beat
         states.keys.retainAll(scene.objects.map { it.id }.toSet())
         for (ob in scene.objects) {
-            if (!ob.visible) continue
+            if (!scene.isShown(ob)) continue
             val st = stateFor(ob.id)
             when (ob.settings.mode) {
                 Mode.BARS -> updateBars(ob.settings, st, a, dt)
@@ -233,7 +236,7 @@ class VisualizerRenderer {
             canvasH = max(1f, size.height)
             drawBackground(scene.background)
             for (ob in scene.objects) {
-                if (!ob.visible) continue
+                if (!scene.isShown(ob)) continue
                 val st = stateFor(ob.id)
                 when (ob.settings.mode) {
                     Mode.BARS -> if (ob.settings.choice("bars.layout") == 1) {
@@ -308,6 +311,11 @@ class VisualizerRenderer {
             return Offset(lerpF(topX, botX, v), lerpF(topY, botY, v))
         }
 
+        if (s.choice("bars.style") == 1) {
+            drawCurveBars(s, st, w, h, ::map)
+            return
+        }
+
         val n = BarLayout.count(s)
         val slot = w / n
         val baseW = slot * (1f - s.num("bars.gap") / 100f).coerceAtLeast(0.05f)
@@ -321,7 +329,6 @@ class VisualizerRenderer {
         val groupImg = s.image("bars.image")
         val imgMode = s.choice("bars.imageMode")
         val imgScale = s.num("bars.imageScale")
-        val tint = s.flag("bars.tint")
 
         for (j in 0 until n) {
             val barW = baseW * s.num(BarLayout.key("fb.w", j))
@@ -343,7 +350,7 @@ class VisualizerRenderer {
                 drawPath(path, color)
             } else {
                 val aspect = img.width.toFloat() / img.height
-                val tc = if (tint) color.copy(alpha = 1f) else null
+                val tc: Color? = null
                 val x0: Float
                 val y0: Float
                 val iw: Float
@@ -377,6 +384,115 @@ class VisualizerRenderer {
                 drawWarped(img, quad, opacity, tc)
             }
         }
+    }
+
+    private val curveVals = FloatArray(AnalyzerConfig.BAR_COUNT + 2)
+    private val curveTmp = FloatArray(AnalyzerConfig.BAR_COUNT + 2)
+    private val curveX = FloatArray((AnalyzerConfig.BAR_COUNT + 2) * CURVE_STEPS + 8)
+    private val curveH = FloatArray((AnalyzerConfig.BAR_COUNT + 2) * CURVE_STEPS + 8)
+
+    /**
+     * Bars > Curve style: one smooth line through every bar's level, laid out in the box's flat local
+     * rectangle ([w] x [h]) and bent into the four-corner box by [map], like the boxes.
+     */
+    private fun DrawScope.drawCurveBars(s: Settings, st: ObjState, w: Float, h: Float, map: (Float, Float) -> Offset) {
+        val n = BarLayout.count(s)
+        // Points: the two box ends plus one per bar centre.
+        val m = n + 2
+        for (j in 0 until n) curveVals[j + 1] = st.barVals[j] * s.num(BarLayout.key("fb.len", j))
+        curveVals[0] = curveVals[1]
+        curveVals[m - 1] = curveVals[m - 2]
+        // Smoothness: a few passes of a soft [1 2 1] blur over neighbouring bars.
+        val passes = (s.num("curve.smooth") / 100f * 8f).roundToInt()
+        for (pass in 0 until passes) {
+            for (i in 0 until m) {
+                val a = curveVals[max(0, i - 1)]
+                val c = curveVals[min(m - 1, i + 1)]
+                curveTmp[i] = (a + 2f * curveVals[i] + c) / 4f
+            }
+            System.arraycopy(curveTmp, 0, curveVals, 0, m)
+        }
+        val maxH = h * s.num("bars.maxHeight") / 100f
+        val minH = h * s.num("bars.minHeight") / 100f
+        fun xAt(i: Int) = when (i) {
+            0 -> 0f
+            m - 1 -> w
+            else -> (i - 0.5f) * w / n
+        }
+        // Catmull-Rom spline through the points, sampled CURVE_STEPS times per gap.
+        var k = 0
+        for (i in 0 until m - 1) {
+            val i0 = max(0, i - 1)
+            val i3 = min(m - 1, i + 2)
+            val steps = if (i == m - 2) CURVE_STEPS + 1 else CURVE_STEPS
+            for (q in 0 until steps) {
+                val t = q / CURVE_STEPS.toFloat()
+                curveX[k] = lerpF(xAt(i), xAt(i + 1), t)
+                val v = catmull(curveVals[i0], curveVals[i], curveVals[i + 1], curveVals[i3], t).coerceIn(0f, 1.5f)
+                curveH[k] = lerpF(minH, max(minH, maxH), v)
+                k++
+            }
+        }
+        val mode = s.choice("curve.mode")
+        val mirrored = mode >= 2
+        val filled = mode == 1 || mode == 3
+        val align = s.choice("bars.align")
+        val centred = mirrored || align == 1
+        fun topY(hh: Float) = when {
+            centred -> (h - hh) / 2f
+            align == 2 -> hh
+            else -> h - hh
+        }
+        fun bottomY(hh: Float) = (h + hh) / 2f
+        val baseY = if (align == 2) 0f else h
+
+        path.reset()
+        var p = map(curveX[0], topY(curveH[0]))
+        path.moveTo(p.x, p.y)
+        for (i in 1 until k) { p = map(curveX[i], topY(curveH[i])); path.lineTo(p.x, p.y) }
+        if (filled) {
+            if (centred) {
+                for (i in k - 1 downTo 0) { p = map(curveX[i], bottomY(curveH[i])); path.lineTo(p.x, p.y) }
+            } else {
+                p = map(w, baseY); path.lineTo(p.x, p.y)
+                p = map(0f, baseY); path.lineTo(p.x, p.y)
+            }
+            path.close()
+        } else if (centred) {
+            p = map(curveX[0], bottomY(curveH[0]))
+            path.moveTo(p.x, p.y)
+            for (i in 1 until k) { p = map(curveX[i], bottomY(curveH[i])); path.lineTo(p.x, p.y) }
+        }
+
+        val opacity = s.num("bars.opacity")
+        val c1 = Color(s.color("bars.color"))
+        val c2 = Color(s.color("bars.color2"))
+        val start = map(0f, h / 2f)
+        val end = map(w, h / 2f)
+        val brush: Brush = when (s.choice("bars.colorMode")) {
+            1 -> SolidColor(c1.copy(alpha = opacity))
+            2 -> Brush.linearGradient(listOf(c1.copy(alpha = opacity), c2.copy(alpha = opacity)), start, end)
+            else -> {
+                val order = s.choice("bars.order")
+                val stops = Array(9) { i ->
+                    val t = i / 8f
+                    t to Color.hsv(15f + 285f * BarLayout.freqPosAt(order, t), 0.75f, 1f).copy(alpha = opacity)
+                }
+                Brush.linearGradient(*stops, start = start, end = end)
+            }
+        }
+        if (filled) {
+            drawPath(path, brush)
+        } else {
+            val thick = max(1f, h * s.num("curve.thick") / 100f)
+            drawPath(path, brush, style = Stroke(width = thick, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+
+    private fun catmull(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {
+        val t2 = t * t
+        val t3 = t2 * t
+        return 0.5f * (2f * p1 + (-p0 + p2) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3)
     }
 
     /** Builds [path] as a rounded rectangle whose every point is passed through [map]. */
@@ -424,7 +540,6 @@ class VisualizerRenderer {
         val groupImg = s.image("bars.image")
         val imgMode = s.choice("bars.imageMode")
         val imgScale = s.num("bars.imageScale")
-        val tint = s.flag("bars.tint")
 
         for (j in 0 until n) {
             val p = Offset(size.width * BarLayout.x(s, j, n) / 100f, size.height * BarLayout.y(s, j) / 100f)
@@ -452,7 +567,7 @@ class VisualizerRenderer {
                     }
                 } else {
                     val aspect = img.width.toFloat() / img.height
-                    val tc = if (tint) color.copy(alpha = 1f) else null
+                    val tc: Color? = null
                     when (imgMode) {
                         0 -> drawImg(img, p.x - barW / 2f, top, barW, len, opacity, tc)
                         2 -> {
@@ -495,8 +610,7 @@ class VisualizerRenderer {
         val img = ImageStore.get(s.image("star.image"))
         if (img != null) {
             drawImageCentered(
-                img, c, d, s.num("star.rotation") + st.coreAngle, opacity,
-                if (s.flag("star.tint")) color else null
+                img, c, d, s.num("star.rotation") + st.coreAngle, opacity, null
             )
         } else {
             drawCircle(color.copy(alpha = opacity), radius = d / 2f, center = c)
@@ -514,7 +628,7 @@ class VisualizerRenderer {
         val rayImg = ImageStore.get(s.image("rays.image"))
         val keepRatio = s.choice("rays.imageFit") == 1
         val imgWidth = short * s.num("rays.imgWidth") / 100f
-        val rayTint = if (s.flag("rays.tint")) rayColor.copy(alpha = 1f) else null
+        val rayTint: Color? = null
         val baseAngle = s.num("rays.rotation") + st.rayAngle
         val start = coreR * 1.06f
 
@@ -647,7 +761,7 @@ class VisualizerRenderer {
         val img = ImageStore.get(s.image(k("el.image")))
         rotate(rotDeg, pivot = p) {
             if (img != null) {
-                drawImageCentered(img, p, sizePx * grow, 0f, alpha, if (s.flag(k("el.tint"))) color.copy(alpha = 1f) else null)
+                drawImageCentered(img, p, sizePx * grow, 0f, alpha, null)
             } else {
                 when (kind) {
                     0 -> IconLib.draw(this, s.choice(k("el.icon")), p, sizePx * grow, color, s.num(k("el.stroke")))
@@ -863,9 +977,10 @@ class VisualizerRenderer {
     private fun DrawScope.drawEditHandles(scene: Scene, selectedBar: Int) {
         val small = touchRadius * 0.28f
         for (ob in scene.objects) {
-            if (!ob.visible) continue
+            if (!scene.isShown(ob)) continue
             val s = ob.settings
-            val sel = ob.id == scene.selectedId
+            // a selected group highlights all its members
+            val sel = if (scene.selectedGroupId != 0) ob.groupId == scene.selectedGroupId else ob.id == scene.selectedId
             when (s.mode) {
                 Mode.STAR -> {
                     val c = starCenter(s)
@@ -901,7 +1016,7 @@ class VisualizerRenderer {
         val f = Offset(x, y)
         // The corners of the selected screenshot piece come first, so its cut-out box can be resized.
         val chosen = scene.selected
-        if (chosen != null && chosen.visible && chosen.settings.mode == Mode.UI && selectedElement in 0 until uiCount(chosen.settings) &&
+        if (chosen != null && scene.isShown(chosen) && chosen.settings.mode == Mode.UI && selectedElement in 0 until uiCount(chosen.settings) &&
             chosen.settings.choice(BarLayout.key("el.kind", selectedElement)) == 5
         ) {
             val g = uiFrame(chosen.settings)
@@ -919,7 +1034,7 @@ class VisualizerRenderer {
             }
             if (best >= 0) return Hit.PieceCorner(chosen.id, selectedElement, best)
         }
-        val shown = scene.objects.filter { it.visible }
+        val shown = scene.objects.filter { scene.isShown(it) }
         val order = shown.filter { it.id == scene.selectedId } + shown.filter { it.id != scene.selectedId }.reversed()
         for (ob in order) {
             val s = ob.settings
@@ -952,10 +1067,10 @@ class VisualizerRenderer {
             }
         }
         val sel = scene.selected
-        if (sel != null && sel.visible && sel.settings.mode == Mode.BARS && sel.settings.choice("bars.layout") == 0) {
+        if (sel != null && scene.isShown(sel) && sel.settings.mode == Mode.BARS && sel.settings.choice("bars.layout") == 0) {
             if (insideQuad(sel.settings, f)) return Hit.BoxBody(sel.id)
         }
-        if (sel != null && sel.visible && sel.settings.mode == Mode.UI) {
+        if (sel != null && scene.isShown(sel) && sel.settings.mode == Mode.UI) {
             val g = uiFrame(sel.settings)
             val q = g.unrotate(f)
             if (abs(q.x - g.cx) <= g.w / 2f && abs(q.y - g.cy) <= max(g.h / 2f, touchRadius * 0.6f)) return Hit.UiFrame(sel.id)

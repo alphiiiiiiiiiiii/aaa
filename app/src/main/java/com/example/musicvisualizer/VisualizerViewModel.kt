@@ -22,6 +22,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/** The image-picker slot that opens a picture in the Trace tool instead of setting an object's image. */
+const val TRACE_SLOT = "trace.src"
+
 class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
 
     val player = FilePlayer(app)
@@ -184,25 +187,139 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun select(id: Int) {
         if (id != scene.selectedId) selectedBar = 0
-        changed(scene.copy(selectedId = id))
+        changed(scene.copy(selectedId = id, selectedGroupId = 0))
     }
 
-    fun addStar() = add(Mode.STAR, "Star", emptyMap())
     fun addSun() = add(Mode.STAR, "Sun", Registry.sunPreset)
     fun addBoxBars() = add(Mode.BARS, "Box bars", emptyMap())
-    fun addFreeBars() = add(Mode.BARS, "Free bars", mapOf("bars.layout" to 1f, "bars.count" to 12f))
-
-    /** An empty App UI with one icon in the middle, ready for a screenshot and more elements. */
-    fun addAppUi() = add(Mode.UI, "App UI", mapOf("ui.count" to 0f, "ui.aspect" to 20f, "ui.width" to 80f))
-
-    fun addSamsungNotes() = addSettings("Samsung Notes", UiTemplates.samsungNotes())
 
     private fun addSettings(base: String, settings: Settings) {
         val id = scene.nextId
         val obj = SceneObject(id, "$base $id", true, settings)
         selectedBar = 0
-        changed(scene.copy(objects = scene.objects + obj, selectedId = id, nextId = id + 1))
+        changed(scene.copy(objects = scene.objects + obj, selectedId = id, selectedGroupId = 0, nextId = id + 1))
     }
+
+    // ---- Names and groups ----
+
+    fun renameObject(id: Int, name: String) {
+        val clean = name.trim().ifEmpty { return }
+        changed(scene.copy(objects = scene.objects.map { if (it.id == id) it.copy(name = clean) else it }))
+    }
+
+    fun renameGroup(id: Int, name: String) {
+        val clean = name.trim().ifEmpty { return }
+        changed(scene.copy(groups = scene.groups.map { if (it.id == id) it.copy(name = clean) else it }))
+    }
+
+    /** Objects ticked while choosing what goes into a new group; null when not choosing. */
+    var groupPick by mutableStateOf<Set<Int>?>(null)
+        private set
+
+    fun startGroupPick() {
+        groupPick = scene.selected?.let { setOf(it.id) } ?: emptySet()
+    }
+
+    fun cancelGroupPick() { groupPick = null }
+
+    fun togglePick(id: Int) {
+        val cur = groupPick ?: return
+        groupPick = if (id in cur) cur - id else cur + id
+    }
+
+    /** Makes a group of the ticked objects. They move together to where the front-most of them was. */
+    fun makeGroup() {
+        val pick = groupPick ?: return
+        groupPick = null
+        if (pick.isEmpty()) return
+        val gid = scene.nextId
+        val members = scene.objects.filter { it.id in pick }.map { it.copy(groupId = gid) }
+        val frontIndex = scene.objects.indexOfLast { it.id in pick }
+        val before = scene.objects.take(frontIndex + 1).filter { it.id !in pick }
+        val after = scene.objects.drop(frontIndex + 1)
+        val list = before + members + after
+        val used = list.map { it.groupId }.toSet()
+        changed(
+            scene.copy(
+                objects = list,
+                groups = scene.groups.filter { it.id in used } + SceneGroup(gid, "Group $gid"),
+                selectedGroupId = gid,
+                nextId = gid + 1
+            )
+        )
+    }
+
+    fun selectGroup(id: Int) = changed(scene.copy(selectedGroupId = id))
+
+    fun ungroup(id: Int) = changed(
+        scene.copy(
+            objects = scene.objects.map { if (it.groupId == id) it.copy(groupId = 0) else it },
+            groups = scene.groups.filter { it.id != id },
+            selectedGroupId = 0
+        )
+    )
+
+    fun toggleGroupVisible(id: Int) =
+        changed(scene.copy(groups = scene.groups.map { if (it.id == id) it.copy(visible = !it.visible) else it }))
+
+    fun deleteGroup(id: Int) {
+        val rest = scene.objects.filter { it.groupId != id }
+        changed(
+            scene.copy(
+                objects = rest, groups = scene.groups.filter { it.id != id }, selectedGroupId = 0,
+                selectedId = if (rest.any { it.id == scene.selectedId }) scene.selectedId else (rest.lastOrNull()?.id ?: 0)
+            )
+        )
+    }
+
+    /** Copies the whole group (a new group with copies of every member) just in front of it. */
+    fun duplicateGroup(id: Int) {
+        val g = scene.group(id) ?: return
+        var next = scene.nextId
+        val gid = next++
+        val copies = scene.members(id).map { it.copy(id = next++, groupId = gid) }
+        val last = scene.objects.indexOfLast { it.groupId == id }
+        val list = scene.objects.toMutableList()
+        list.addAll(last + 1, copies)
+        changed(
+            scene.copy(
+                objects = list, groups = scene.groups + SceneGroup(gid, "${g.name} copy", g.visible),
+                selectedGroupId = gid, nextId = next
+            )
+        )
+    }
+
+    /**
+     * Layers as moving units: a whole group, or one ungrouped object. Inside a group, members move among
+     * themselves only, so groups always stay together.
+     */
+    private fun moveUnit(ids: Set<Int>, delta: Int) {
+        val objs = scene.objects
+        val first = objs.indexOfFirst { it.id in ids }
+        val last = objs.indexOfLast { it.id in ids }
+        if (first < 0) return
+        val inGroup = ids.size == 1 && objs[first].groupId != 0
+        val neighbourIndex = if (delta > 0) last + 1 else first - 1
+        if (neighbourIndex !in objs.indices) return
+        val neighbour = objs[neighbourIndex]
+        if (inGroup && neighbour.groupId != objs[first].groupId) return
+        // the neighbour unit: its whole group, unless we move inside a group
+        val nIds = if (!inGroup && neighbour.groupId != 0) {
+            objs.filter { it.groupId == neighbour.groupId }.map { it.id }.toSet()
+        } else setOf(neighbour.id)
+        val block = objs.subList(first, last + 1)
+        val nFirst = objs.indexOfFirst { it.id in nIds }
+        val nLast = objs.indexOfLast { it.id in nIds }
+        val nBlock = objs.subList(nFirst, nLast + 1)
+        val list = if (delta > 0) {
+            objs.take(first) + nBlock + block + objs.drop(nLast + 1)
+        } else {
+            objs.take(nFirst) + block + nBlock + objs.drop(last + 1)
+        }
+        changed(scene.copy(objects = list))
+    }
+
+    fun moveGroup(id: Int, delta: Int) = moveUnit(scene.members(id).map { it.id }.toSet(), delta)
 
     fun setText(key: String, v: String) = changed(edit(key, scene.selectedId) { it.withText(key, v) })
 
@@ -384,26 +501,36 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
     // ---- On-screen editing ----
 
     fun startEditMode() { editMode = true }
-    fun stopEditMode() { editMode = false; drag = null }
+    fun stopEditMode() { editMode = false; drag = null; dragGroup = 0 }
+
+    /** The group being dragged as a whole (when a group is selected and one of its members is grabbed). */
+    private var dragGroup = 0
+
+    private fun groupOfHit(hit: Hit): Int {
+        val g = scene.selectedGroupId
+        return if (g != 0 && scene.objects.any { it.id == hit.id && it.groupId == g }) g else 0
+    }
 
     /** A tap in edit mode selects what is under the finger. */
     fun tapAt(x: Float, y: Float) {
         val hit = renderer.hitTest(scene, x, y, selectedBar) ?: return
+        if (groupOfHit(hit) != 0) return // the group stays selected
         selectHit(hit)
     }
 
     fun dragStart(x: Float, y: Float) {
         val hit = renderer.hitTest(scene, x, y, selectedBar)
         drag = hit
-        if (hit != null) selectHit(hit)
+        dragGroup = if (hit != null) groupOfHit(hit) else 0
+        if (hit != null && dragGroup == 0) selectHit(hit)
     }
 
-    fun dragEnd() { drag = null }
+    fun dragEnd() { drag = null; dragGroup = 0 }
 
     private fun selectHit(hit: Hit) {
-        if (hit.id != scene.selectedId) {
+        if (hit.id != scene.selectedId || scene.selectedGroupId != 0) {
             selectedBar = 0
-            changed(scene.copy(selectedId = hit.id))
+            changed(scene.copy(selectedId = hit.id, selectedGroupId = 0))
         }
         if (hit is Hit.FreeBar) selectedBar = hit.bar
         if (hit is Hit.UiElement) selectedBar = hit.element
@@ -415,6 +542,13 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
         val hit = drag ?: return
         val px = dx / renderer.canvasW * 100f
         val py = dy / renderer.canvasH * 100f
+        if (dragGroup != 0) {
+            // Move every member of the selected group together.
+            changed(scene.copy(objects = scene.objects.map {
+                if (it.groupId == dragGroup) it.copy(settings = it.settings.withNums(Placement.offset(it.settings, px, py))) else it
+            }))
+            return
+        }
         val ob = scene.objects.firstOrNull { it.id == hit.id } ?: return
         val s = ob.settings
         val updates = HashMap<String, Float>()
@@ -423,27 +557,11 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
             updates[key] = if (p == null) base + delta else (base + delta).coerceIn(p.min, p.max)
         }
         when (hit) {
-            is Hit.StarCenter -> {
-                move("star.x", s.num("star.x"), px)
-                move("star.y", s.num("star.y"), py)
-            }
+            is Hit.StarCenter, is Hit.BoxBody, is Hit.UiFrame -> updates.putAll(Placement.offset(s, px, py))
             is Hit.BoxCorner -> {
                 val k = BarLayout.CORNER_KEYS[hit.corner]
                 move("${k}x", s.num("${k}x"), px)
                 move("${k}y", s.num("${k}y"), py)
-            }
-            is Hit.BoxBody -> {
-                // Shift the whole box, but only as far as every corner can go, so its shape is kept.
-                var ax = px
-                var ay = py
-                for (k in BarLayout.CORNER_KEYS) {
-                    ax = (s.num("${k}x") + ax).coerceIn(-50f, 150f) - s.num("${k}x")
-                    ay = (s.num("${k}y") + ay).coerceIn(-50f, 150f) - s.num("${k}y")
-                }
-                for (k in BarLayout.CORNER_KEYS) {
-                    updates["${k}x"] = s.num("${k}x") + ax
-                    updates["${k}y"] = s.num("${k}y") + ay
-                }
             }
             is Hit.UiElement -> {
                 val i = hit.element
@@ -477,10 +595,6 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
                 move(xKey, s.num(xKey), mx)
                 move(yKey, s.num(yKey), my)
             }
-            is Hit.UiFrame -> {
-                move("ui.x", s.num("ui.x"), px)
-                move("ui.y", s.num("ui.y"), py)
-            }
             is Hit.FreeBar -> {
                 val n = BarLayout.count(s)
                 move("fb.x#${hit.bar}", BarLayout.x(s, hit.bar, n), px)
@@ -492,16 +606,14 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
         }))
     }
 
-    private fun add(type: Mode, base: String, preset: Map<String, Float>) {
-        val id = scene.nextId
-        val obj = SceneObject(id, "$base $id", true, Settings(type, nums = preset))
-        changed(scene.copy(objects = scene.objects + obj, selectedId = id, nextId = id + 1))
-    }
+    private fun add(type: Mode, base: String, preset: Map<String, Float>) =
+        addSettings(base, Settings(type, nums = preset))
 
     fun deleteSelected() {
         val id = scene.selectedId
         val rest = scene.objects.filter { it.id != id }
-        changed(scene.copy(objects = rest, selectedId = rest.lastOrNull()?.id ?: 0))
+        val used = rest.map { it.groupId }.toSet()
+        changed(scene.copy(objects = rest, groups = scene.groups.filter { it.id in used }, selectedId = rest.lastOrNull()?.id ?: 0))
     }
 
     fun duplicateSelected() {
@@ -509,21 +621,12 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
         val id = scene.nextId
         val index = scene.objects.indexOfFirst { it.id == src.id }
         val list = scene.objects.toMutableList()
-        list.add(index + 1, src.copy(id = id, name = "${src.name} copy"))
+        list.add(index + 1, src.copy(id = id, name = "${src.name} copy")) // stays in the same group
         changed(scene.copy(objects = list, selectedId = id, nextId = id + 1))
     }
 
     /** +1 draws the selected object in front of its neighbour, -1 behind it. */
-    fun moveSelected(delta: Int) {
-        val index = scene.objects.indexOfFirst { it.id == scene.selectedId }
-        if (index < 0) return
-        val to = index + delta
-        if (to !in scene.objects.indices) return
-        val list = scene.objects.toMutableList()
-        val item = list.removeAt(index)
-        list.add(to, item)
-        changed(scene.copy(objects = list))
-    }
+    fun moveSelected(delta: Int) = moveUnit(setOf(scene.selectedId), delta)
 
     fun toggleVisible(id: Int) =
         changed(scene.copy(objects = scene.objects.map { if (it.id == id) it.copy(visible = !it.visible) else it }))
@@ -544,6 +647,16 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun importImage(key: String, uri: Uri) {
         val app = getApplication<Application>()
+        if (key == TRACE_SLOT) {
+            imageError = null
+            viewModelScope.launch(Dispatchers.IO) {
+                val path = try { ImageStore.import(app, uri, key) } catch (e: Throwable) { null }
+                withContext(Dispatchers.Main) {
+                    if (path == null) imageError = "Couldn't read that image. Try a PNG, JPG or WebP file." else startTrace(path)
+                }
+            }
+            return
+        }
         val targetId = scene.selectedId
         imageError = null
         viewModelScope.launch(Dispatchers.IO) {
@@ -559,6 +672,104 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
                     changed(edit(key, targetId) { it.withImage(key, path) })
                     if (path !in scene.imagePaths()) ImageStore.delete(path)
                 }
+            }
+        }
+    }
+
+    // ---- Trace tool: trace a thing in a screenshot, snap to its edge, add it as an object ----
+
+    /** The picture being traced, or null when the Trace tool is closed. */
+    var trace by mutableStateOf<TraceSession?>(null)
+        private set
+    var traceBusy by mutableStateOf(false)
+        private set
+    var traceNote by mutableStateOf("")
+        private set
+
+    private fun startTrace(path: String) {
+        traceNote = "Opening the picture…"
+        viewModelScope.launch(Dispatchers.Default) {
+            val session = try {
+                val bmp = android.graphics.BitmapFactory.decodeFile(path)?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                if (bmp == null) null else {
+                    val px = IntArray(bmp.width * bmp.height)
+                    bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                    TraceSession(path, bmp.width, bmp.height, px, bmp)
+                }
+            } catch (e: Throwable) { null }
+            withContext(Dispatchers.Main) {
+                if (session == null) {
+                    ImageStore.delete(path)
+                    imageError = "Couldn't open that picture for tracing."
+                } else {
+                    trace = session
+                    traceNote = "Draw around the thing with the S Pen. Two fingers zoom and move."
+                }
+            }
+        }
+    }
+
+    /** Snaps the trace ([xs], [ys] in picture pixels; null = the last one again) to the thing's edge. */
+    fun traceSnap(xs: FloatArray?, ys: FloatArray?) {
+        val t = trace ?: return
+        if (traceBusy) return
+        if (xs != null && ys != null) {
+            if (xs.size < 8) { traceNote = "That line is too short. Draw all the way around the thing."; return }
+            t.traceX = xs
+            t.traceY = ys
+        }
+        val tx = t.traceX ?: run { traceNote = "Draw around the thing first."; return }
+        val ty = t.traceY ?: return
+        traceBusy = true
+        traceNote = "Finding the edge…"
+        val labels = t.labels.copyOf()
+        viewModelScope.launch(Dispatchers.Default) {
+            val mask = try { OutlineSnapper.snap(t.pixels, t.w, t.h, tx, ty, labels) } catch (e: Throwable) { null }
+            withContext(Dispatchers.Main) {
+                traceBusy = false
+                if (trace !== t) return@withContext
+                if (mask == null) {
+                    traceNote = "Couldn't find an edge. Try drawing a bit closer to the thing."
+                } else {
+                    t.pushUndo()
+                    t.setMask(mask)
+                    traceNote = "Snapped. Fix it with Add / Remove, then tap Add as object."
+                }
+            }
+        }
+    }
+
+    fun traceBrushStart() { trace?.pushUndo() }
+
+    fun traceBrush(x0: Float, y0: Float, x1: Float, y1: Float, r: Float, add: Boolean) {
+        trace?.brushLine(x0, y0, x1, y1, r, add)
+    }
+
+    fun traceUndo() { trace?.undo() }
+
+    fun traceCancel() {
+        val t = trace ?: return
+        trace = null
+        ImageStore.delete(t.srcPath)
+    }
+
+    /** Cuts the thing out as a transparent picture and adds it as a new object (a Star with that picture). */
+    fun traceFinish() {
+        val t = trace ?: return
+        if (traceBusy) return
+        traceBusy = true
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.Default) {
+            val path = try { t.cutout()?.let { ImageStore.save(app, it, "cutout") } } catch (e: Throwable) { null }
+            withContext(Dispatchers.Main) {
+                traceBusy = false
+                if (path == null) {
+                    traceNote = "Nothing is selected yet. Draw around the thing first."
+                    return@withContext
+                }
+                trace = null
+                ImageStore.delete(t.srcPath)
+                addSettings("Cutout", Settings(Mode.STAR, nums = Registry.cutoutPreset, images = mapOf("star.image" to path)))
             }
         }
     }

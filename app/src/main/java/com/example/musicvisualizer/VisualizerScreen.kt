@@ -124,6 +124,12 @@ fun VisualizerScreen(vm: VisualizerViewModel) {
             .background(Color.Black)
             .systemBarsPadding()
     ) {
+        val traceSession = vm.trace
+        if (traceSession != null) {
+            TraceEditor(vm, traceSession)
+            return@BoxWithConstraints
+        }
+
         // The visualizer always fills the whole screen; the panel floats on top of it.
         // Normally a tap hides/shows the panel. In edit mode a tap selects and a drag moves things instead.
         val editing = vm.editMode
