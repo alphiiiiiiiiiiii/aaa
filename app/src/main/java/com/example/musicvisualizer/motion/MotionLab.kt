@@ -15,10 +15,25 @@ import androidx.compose.runtime.setValue
  * and keeps the numbers for the Debug overlay. Lives in the ViewModel so it survives screen rotation.
  */
 class MotionLab {
-    val toggles = MotionToggles()
-    val scene: MotionScene by lazy { DemoScene(toggles) }
+    /** Which entry of [Scenes.all] is loaded. */
+    var sceneIndex by mutableStateOf(0)
+        private set
+    var scene: ClipScene by mutableStateOf(Scenes.all[0].build())
+        private set
     val audio = MotionAudio()
     val timer = EngineTimer()
+    /** Bumped when clips are hidden/shown/soloed, so the timeline redraws. */
+    val clipsVersion = mutableIntStateOf(0)
+
+    fun selectScene(i: Int) {
+        sceneIndex = i
+        scene = Scenes.all[i].build()
+        seek(0.0)
+    }
+
+    fun toggleVisible(c: Clip) { c.visible = !c.visible; scene.reset(); clipsVersion.intValue++ }
+    fun toggleSolo(c: Clip) { scene.solo = if (scene.solo === c) null else c; scene.reset(); clipsVersion.intValue++ }
+    fun showAll() { scene.clips.forEach { it.visible = true }; scene.solo = null; scene.reset(); clipsVersion.intValue++ }
 
     /** Scene time in seconds. */
     var t = 0.0

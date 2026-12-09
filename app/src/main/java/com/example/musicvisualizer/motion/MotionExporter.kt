@@ -95,7 +95,10 @@ object MotionExporter {
                     val canvas = surface.lockHardwareCanvas()
                     try {
                         canvas.drawColor(android.graphics.Color.BLACK)
-                        scene.draw(canvas, opt.width, opt.height, t, audio, null)
+                        canvas.save()
+                        Stage.fit(canvas, opt.width, opt.height)
+                        scene.draw(canvas, t, audio, null)
+                        canvas.restore()
                     } finally {
                         surface.unlockCanvasAndPost(canvas)
                     }

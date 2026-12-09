@@ -170,7 +170,8 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openMotionLab() {
         // The scene starts where the song currently is, so the user can pick a part (e.g. the chorus) first.
-        lab.songStartSec = if (currentUri != null && !CaptureHub.isCapturing) player.positionSec else 0.0
+        labOpenedAtSec = if (currentUri != null && !CaptureHub.isCapturing) player.positionSec else 0.0
+        lab.songStartSec = lab.scene.songStartSec ?: labOpenedAtSec
         lab.seek(0.0)
         lab.playing = true
         motionLab = true
@@ -178,6 +179,15 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeMotionLab() { motionLab = false }
+
+    private var labOpenedAtSec = 0.0
+
+    /** Loads another lab scene; a scene made for a song part (e.g. Legendary from 0:48.9) jumps the song there. */
+    fun labSelectScene(i: Int) {
+        lab.selectScene(i)
+        lab.songStartSec = lab.scene.songStartSec ?: labOpenedAtSec
+        labSyncSong()
+    }
 
     /** Scene time from the playing song, so picture and sound stay locked together (null = no song playing). */
     fun labSongTime(): Double? =
