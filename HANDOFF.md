@@ -169,5 +169,6 @@ Shared operations (reuse these; don't write second versions):
 - `Clip` = one timeline object (start/end, hide, solo, `blocksLight` + `drawMask` for light rays). `ClipScene` = list of clips.
   Reusable clip types in `Clips.kt` (Sky, Sun, Clouds, LightRays, Shapes, Wireframe, Attractor, Sparkles, Rain, Balls,
   BeatBursts, Emblem, ArcBars, LineWave, Words, Typewriter, Wash, Grade, Film, Camera). Scenes are built in `Scenes.kt`
-  ("Legendary" 60 s timed to the user's song from 0:48.93, 123 BPM, drop at scene 31.2 s; "Pastel dawn" 20 s).
+  ("Legendary · red white blue" and "Legendary · pastel", 60 s timed to the user's song from 0:48.93, 123 BPM, drop at scene 31.2 s; "Pastel dawn" 20 s).
+  Clips take colours/shapes as parameters: make a new look by passing settings, not by copying a clip. Extra clips: EmitterClip, GridFloorClip, BlindsClip, StripeWipeClip, EmblemShapes.
 - Motion lab UI: scene picker, timeline with one row per clip (eye/solo/tap-to-seek), Debug overlay, Export MP4.

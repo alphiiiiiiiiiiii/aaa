@@ -10,7 +10,8 @@ object Scenes {
     class Entry(val title: String, val build: () -> ClipScene)
 
     val all = listOf(
-        Entry("Legendary (60 s)") { legendary() },
+        Entry("Legendary · red white blue (60 s)") { legendaryRwb() },
+        Entry("Legendary · pastel (60 s)") { legendary() },
         Entry("Pastel dawn (20 s)") { pastelDawn() },
     )
 
@@ -68,6 +69,72 @@ object Scenes {
             FilmClip(Track(Key(27.5, 0f), Key(drop - 0.1, 1f, Ease::out), Key(drop + 0.25, 0f), Key(52.0, 0f), Key(53.5, 1f)), 0.0, end),
         )
         return scene("Legendary", end, 48.93, clips)
+    }
+
+    /**
+     * "Legendary" in red, white and deep blue: same song minute and timing as [legendary], new poster-like look.
+     * Deep navy night, a red sun on a scrolling grid horizon seen through blinds (striped light rays), bold white
+     * type with red highlight, diamonds, stripe wipes, a red drop, rising embers, a star crest.
+     */
+    fun legendaryRwb(): ClipScene {
+        val b = 60.0 / 123.046875
+        fun beat(k: Int) = k * b
+        val drop = beat(64)
+        val p2 = beat(32)
+        val p4 = beat(96)
+        val end = 60.0
+        val red = Color.rgb(230, 30, 45)
+        val white = Color.WHITE
+        val navy = Color.rgb(10, 22, 70)
+        val blue = Color.rgb(36, 72, 190)
+        val deep = Color.rgb(5, 10, 36)
+        val rwb = intArrayOf(red, white, blue, white)
+        val bold = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+        val sun = SunClip(Track.of(0.0 to 0.5f), Track.of(0.0 to 900f, 9.0 to 600f, drop to 560f, end to 600f), 0.0, end,
+            core = red, halo = Color.rgb(255, 80, 90), size = 120f, z = 2400f)
+        val letters = listOf("L", "E", "G", "E", "N", "D", "A", "R", "Y")
+        val clips = listOf(
+            CameraClip(
+                z = Track(Key(0.0, 0f), Key(p2, 0f), Key(29.0, 420f, Ease::inn), Key(drop - 0.1, 760f, Ease::out),
+                    Key(drop + 0.6, 0f), Key(45.0, 180f), Key(end, 0f)),
+                yaw = Track.of(p2 to 0f, 22.0 to -6f, 29.0 to 5f, drop to 0f, 40.0 to -4f, 52.0 to 4f, end to 0f),
+                shake = 13f,
+            ),
+            SkyClip(deep, navy, Color.rgb(8, 10, 40), Color.rgb(70, 14, 40), Track.of(0.0 to 0f, drop - 1.0 to 0.2f, drop to 1f, p4 to 0.6f, end to 0.3f), 0.0, end),
+            sun,
+            GridFloorClip(0.0, end, beatSec = b, color = Color.rgb(120, 160, 255)),
+            BlindsClip(0.0, drop + 0.3, top = 360f, bottom = 780f, count = 9,
+                open = Track.of(0.0 to 0.25f, p2 to 0.45f, 29.0 to 0.75f, drop to 0.95f), color = navy, edge = Color.rgb(120, 160, 255)),
+            LightRaysClip(sun, Track.of(0.0 to 0.8f, 17.0 to 0.8f, 19.0 to 0.45f, 26.0 to 0.45f, drop - 0.2 to 1.7f, drop + 1.0 to 1.2f, end to 1.0f),
+                0.0, end, color = Color.rgb(255, 225, 225), length = 0.7f),
+            ShapesClip(start = 3.9, end = 29.8, morphAt = p2, morphBack = 23.4, colorsA = rwb, colorsB = intArrayOf(red, blue, white),
+                roundA = 0f, roundB = 0.5f, outline = navy),
+            WireframeClip(p2, drop - 0.2, needleColor = white, cubeColor = red),
+            AttractorClip(drop, p4 + 0.4, color = Color.rgb(200, 215, 255), opacity = 90),
+            BallsClip(drop + 0.4, p4 + 1.0, floatAt = p4 - 1.6, colors = rwb),
+            BeatBurstsClip(drop, p4, name = "Beat bursts (drop)", color = white),
+            EmitterClip("Rising embers", Emitter(seed = 31, rate = 40f, life = 3.2f, x0 = 0f, x1 = Stage.W, y0 = Stage.H + 20f, y1 = Stage.H + 60f,
+                vy = -330f, vSpread = 60f, wind = 160f, size0 = 3f, size1 = 7f, shape = ParticleShape.DOT), red, drop - 0.2, end, glow = 10f),
+            EmitterClip("White sparks", Emitter(seed = 37, rate = 10f, life = 2.4f, x0 = 0f, x1 = Stage.W, y0 = 120f, y1 = 900f,
+                vy = -20f, vSpread = 18f, size0 = 5f, size1 = 12f, spin = 60f, shape = ParticleShape.SPARKLE), white, 0.0, end, opacity = 0.8f),
+            EmblemClip(p4, end - 0.3, drawFrom = p4, drawTo = p4 + beat(8), shape = EmblemShapes.starCrest(),
+                name = "Star crest (draw-on)", color = white, glowColor = red),
+            ArcBarsClip(p4 + beat(2), end - 0.4, color = red),
+            LineWaveClip(p4 + beat(4), end - 0.4, color = Color.rgb(150, 180, 255)),
+            BeatBurstsClip(p4 + beat(8), end - 0.8, count = 20, name = "Beat bursts (finale)", color = red),
+            WordsClip("Title LEGENDARY (intro)", letters, List(9) { beat(4 + it) }, 180f, 96f,
+                white, Color.argb(230, 230, 30, 45), 1.5, 14.6, typeface = bold),
+            TypewriterClip("LEGENDARY  —  123 BPM", 90f, Stage.H - 110f, 7.8, 15.4, ink = navy, box = white),
+            WordsClip("Title LEGENDARY (finale)", letters, List(9) { p4 + beat(12 + it) }, 180f, 96f,
+                white, Color.argb(220, 36, 72, 190), p4 + beat(11), end - 0.3, typeface = bold),
+            StripeWipeClip(listOf(p2 - 0.45, drop - 0.45, p4 - 0.45), intArrayOf(red, white, blue), 0.9, 0.0, end),
+            WashClip("Drop flash (red)", red, Track(Key(drop - 0.3, 0f, Ease::inn), Key(drop, 0.85f, Ease::out), Key(drop + 0.9, 0f)), drop - 0.4, drop + 1.0),
+            WashClip("Fade in / out", deep, Track.of(0.0 to 1f, 0.8 to 0f, end - 0.8 to 0f, end to 1f), 0.0, end),
+            GradeClip(Grade.BOLD, Grade.BOLD_HOT, Track.of(28.0 to 0f, drop + 0.5 to 1f, p4 to 0.6f), 0.0, end),
+            FilmClip(Track(Key(27.5, 0f), Key(drop - 0.1, 1f, Ease::out), Key(drop + 0.25, 0f), Key(52.0, 0f), Key(53.5, 1f)), 0.0, end,
+                grain = 0.12f, vignette = 0.45f, leak = 0.35f, leakColor = Color.rgb(255, 60, 70)),
+        )
+        return scene("Legendary RWB", end, 48.93, clips)
     }
 
     /** "Pastel dawn": the first 20-second demo, now as clips. */

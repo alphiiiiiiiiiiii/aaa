@@ -84,19 +84,21 @@ class SkyClip(private val topA: Int, private val botA: Int, private val topB: In
 }
 
 /** Sun: far away (barely moves with the camera), pulses with bass. Also the light source for [LightRaysClip]. */
-class SunClip(private val x: Track, private val y: Track, start: Double, end: Double) : Clip("Sun", "Light", start, end) {
+class SunClip(private val x: Track, private val y: Track, start: Double, end: Double,
+              private val core: Int = Color.rgb(255, 248, 230), private val halo: Int = Color.rgb(255, 236, 200),
+              private val size: Float = 70f, private val z: Float = 1600f) : Clip("Sun", "Light", start, end) {
     var sx = 0f; var sy = 0f; var r = 0f
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tmp = FloatArray(3)
     override fun prepare(f: Frame) {
-        f.cam.project(f.W * x.at(f.t) - f.W / 2, y.at(f.t) - f.H / 2, 1600f, tmp)
+        f.cam.project(f.W * x.at(f.t) - f.W / 2, y.at(f.t) - f.H / 2, z, tmp)
         sx = tmp[0]; sy = tmp[1]
-        r = 70f * tmp[2] * 2.3f * (1f + 0.12f * f.audio.bass)
+        r = size * tmp[2] * 2.3f * (1f + 0.12f * f.audio.bass)
     }
     override fun draw(f: Frame) {
         val a = alpha(f.t)
-        Puff.draw(f.c, sx, sy, r * 4.5f, Color.argb((150 * a).toInt(), 255, 236, 200))
-        p.color = Color.rgb(255, 248, 230); p.alphaOf(a)
+        Puff.draw(f.c, sx, sy, r * 4.5f, (halo and 0x00FFFFFF) or ((150 * a).toInt() shl 24))
+        p.color = core; p.alphaOf(a)
         f.c.drawCircle(sx, sy, r, p)
     }
 }
@@ -132,7 +134,8 @@ class CloudsClip(start: Double, end: Double, private val seed: Int = 0) : Clip("
 }
 
 /** Light rays from [sun], blocked by every clip that [Clip.blocksLight]. Strength follows [strength] x bass. */
-class LightRaysClip(private val sun: SunClip, private val strength: Track, start: Double, end: Double) :
+class LightRaysClip(private val sun: SunClip, private val strength: Track, start: Double, end: Double,
+                    private val color: Int = Color.rgb(255, 236, 205), private val length: Float = 0.55f) :
     Clip("Light rays", "Effects engine > Light rays", start, end) {
     lateinit var scene: ClipScene
     private val rays = LightRays(maskWidth = 320)
@@ -145,7 +148,7 @@ class LightRaysClip(private val sun: SunClip, private val strength: Track, start
         Puff.draw(mc, sun.sx, sun.sy, sun.r * 3f, Color.argb(160, 255, 255, 255))
         if (scene.solo == null) scene.drawBlockers(f, mc)
         val s = strength.at(f.t) * (0.9f + 1.4f * f.audio.bass) * alpha(f.t)
-        rays.render(f.c, w, h, sun.sx, sun.sy, Color.rgb(255, 236, 205), 0.55f, s)
+        rays.render(f.c, w, h, sun.sx, sun.sy, color, length, s)
     }
 }
 
@@ -155,7 +158,9 @@ class LightRaysClip(private val sun: SunClip, private val strength: Track, start
  * Eight shapes pop in on a ring (Stagger + Springs), then morph into a row along a wave (Morph scenes, Path spacing)
  * at [morphAt]. Beats launch ripples through them (Wave engine) and kick their springs (Physics engine).
  */
-class ShapesClip(start: Double, end: Double, private val morphAt: Double, private val morphBack: Double? = null) :
+class ShapesClip(start: Double, end: Double, private val morphAt: Double, private val morphBack: Double? = null,
+                 private val colorsA: IntArray = PASTEL, private val colorsB: IntArray = PASTEL,
+                 private val roundA: Float = 1f, private val roundB: Float = 0.25f, private val outline: Int = Color.WHITE) :
     Clip("Shapes (ring → wave)", "Morph + Springs + Ripples", start, end) {
     override val blocksLight = true
     private val ripples = Ripples(speed = 650f, wavelength = 90f)
@@ -191,8 +196,8 @@ class ShapesClip(start: Double, end: Double, private val morphAt: Double, privat
 
     private fun shapes(f: Frame, c: Canvas, mask: Boolean) {
         val t = f.t; val al = alpha(t)
-        ring.place(8, shift = (t * 0.04).toFloat(), closed = true) { i, x, y, ang -> a[i] = MorphState(x, y, 46f, ang, 1f, PASTEL[i]) }
-        wave.place(8) { i, x, y, ang -> b[i] = MorphState(x, y, 40f, ang + 45f, 0.25f, PASTEL[(i + 3) % 8]) }
+        ring.place(8, shift = (t * 0.04).toFloat(), closed = true) { i, x, y, ang -> a[i] = MorphState(x, y, 46f, ang, roundA, colorsA[i % colorsA.size]) }
+        wave.place(8) { i, x, y, ang -> b[i] = MorphState(x, y, 40f, ang + 45f, roundB, colorsB[(i + 3) % colorsB.size]) }
         val m = morphAmount(t)
         for (i in 0 until 8) {
             val pop = stagger(t, start, 0.7, i, 8, 0.8, Ease::back)
@@ -207,7 +212,7 @@ class ShapesClip(start: Double, end: Double, private val morphAt: Double, privat
             else {
                 p.color = st.color; p.alphaOf(al)
                 Glow.draw(p, 26f, 0.7f) { c.drawRoundRect(rect, corner, corner, p) }
-                line.color = Color.WHITE; line.alphaOf(al * 0.8f); line.strokeWidth = 3f
+                line.color = outline; line.alphaOf(al * 0.8f); line.strokeWidth = 3f
                 rect.inset(10f, 10f); c.drawRoundRect(rect, corner * 0.8f, corner * 0.8f, line)
             }
             c.restore()
@@ -225,31 +230,31 @@ class ShapesClip(start: Double, end: Double, private val morphAt: Double, privat
 // ---------------------------------------------------------------- 3D wireframes, chaos
 
 /** Wireframe needle and cube in 3D space, spinning faster with bass. */
-class WireframeClip(start: Double, end: Double) : Clip("Wireframe needle + cube", "3D > Wireframe", start, end) {
+class WireframeClip(start: Double, end: Double, private val needleColor: Int = Color.WHITE, private val cubeColor: Int = 0xFFB9A8FF.toInt()) : Clip("Wireframe needle + cube", "3D > Wireframe", start, end) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val needle = Camera3D.needle(); private val cube = Camera3D.cube()
     override fun draw(f: Frame) {
         val a = alpha(f.t)
         val spin = (f.t * 70).toFloat() + 40f * f.audio.bass
-        line.color = Color.WHITE; line.alphaOf(a * 0.9f); line.strokeWidth = 2.5f
+        line.color = needleColor; line.alphaOf(a * 0.9f); line.strokeWidth = 2.5f
         line.maskFilter = Glow.filter(10f)
         f.cam.drawMesh(f.c, needle, f.W * 0.28f, -40f, 250f, 20f, spin, 25f, 230f, line)
         line.maskFilter = null
         f.cam.drawMesh(f.c, needle, f.W * 0.28f, -40f, 250f, 20f, spin, 25f, 230f, line)
-        line.color = 0xFFB9A8FF.toInt(); line.alphaOf(a * 0.8f); line.strokeWidth = 2f
+        line.color = cubeColor; line.alphaOf(a * 0.8f); line.strokeWidth = 2f
         f.cam.drawMesh(f.c, cube, -f.W * 0.3f, 60f, 500f, spin * 0.6f, spin * 0.4f, 10f, 80f * (1f + 0.25f * f.audio.beat), line)
     }
 }
 
 /** Clifford attractor whose shape folds with mid/high/bass. */
-class AttractorClip(start: Double, end: Double, private val color: Int = Color.rgb(120, 90, 170)) :
+class AttractorClip(start: Double, end: Double, private val color: Int = Color.rgb(120, 90, 170), private val opacity: Int = 70) :
     Clip("Chaos attractor", "Chaos > Attractor", start, end) {
     override val fade = 0.8
     private val attractor = Attractor()
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.6f; strokeCap = Paint.Cap.ROUND }
     override fun draw(f: Frame) {
         val tt = f.t.toFloat(); val au = f.audio
-        p.color = color; p.alpha = (alpha(f.t) * 70).toInt()
+        p.color = color; p.alpha = (alpha(f.t) * opacity).toInt()
         attractor.draw(f.c, f.W / 2, f.H / 2 - 20f, 190f,
             -1.4f + 0.2f * sin(tt * 0.5f) + 0.15f * au.mid, 1.6f + 0.1f * au.high,
             1.0f + 0.1f * sin(tt * 0.3f), 0.7f + 0.12f * au.bass, p)
@@ -304,7 +309,7 @@ class RainClip(start: Double, end: Double, rate: Float = 120f) : Clip("Rain + sp
 }
 
 /** Balls that fall, bounce and collide (Physics engine > Bodies); every beat throws them up. Float away at [floatAt]. */
-class BallsClip(start: Double, end: Double, private val floatAt: Double, private val count: Int = 14) :
+class BallsClip(start: Double, end: Double, private val floatAt: Double, private val count: Int = 14, private val colors: IntArray = PASTEL) :
     Clip("Bouncing balls", "Physics engine", start, end) {
     override val blocksLight = true
     override val fade = 0.3
@@ -327,7 +332,7 @@ class BallsClip(start: Double, end: Double, private val floatAt: Double, private
     private fun balls(c: Canvas, a: Float, mask: Boolean) {
         if (!live) return
         for (i in 0 until count) {
-            p.color = if (mask) Color.BLACK else PASTEL[i % PASTEL.size]; p.alphaOf(a)
+            p.color = if (mask) Color.BLACK else colors[i % colors.size]; p.alphaOf(a)
             c.drawCircle(bodies.x[i], bodies.y[i], bodies.radius, p)
             if (!mask) { line.alphaOf(a * 0.7f); c.drawCircle(bodies.x[i] - 6f, bodies.y[i] - 6f, bodies.radius * 0.35f, line) }
         }
@@ -338,9 +343,10 @@ class BallsClip(start: Double, end: Double, private val floatAt: Double, private
 
 /** Sparkle explosions from a point on every beat (Particle engine > Bursts). */
 class BeatBurstsClip(start: Double, end: Double, private val x: Float = Stage.W / 2, private val y: Float = Stage.H / 2 + 20f,
-                     private val count: Int = 26, name: String = "Beat bursts") : Clip(name, "Particle engine > Bursts", start, end) {
+                     private val count: Int = 26, name: String = "Beat bursts", color: Int = Color.rgb(255, 230, 245)) :
+    Clip(name, "Particle engine > Bursts", start, end) {
     private val bursts = Bursts(life = 1.3f, gravity = 700f)
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 230, 245) }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
     override fun reset() = bursts.clear()
     override fun step(t: Double, dt: Float, audio: MotionAudio) {
         if (audio.beatHit && active(t)) bursts.add(t, x, y, count, 520f + 300f * audio.bass, (t * 1000).toInt())
@@ -357,11 +363,13 @@ class BeatBurstsClip(start: Double, end: Double, private val x: Float = Stage.W 
 // ---------------------------------------------------------------- Line art, bars, lines
 
 /** Heart + circle line art that draws itself between [drawFrom] and [drawTo], glow pulsing with bass. */
-class EmblemClip(start: Double, end: Double, private val drawFrom: Double, private val drawTo: Double) :
-    Clip("Heart emblem (draw-on)", "Path spacing > Draw-on", start, end) {
+class EmblemClip(start: Double, end: Double, private val drawFrom: Double, private val drawTo: Double,
+                 shape: Path? = null, name: String = "Heart emblem (draw-on)",
+                 private val color: Int = Color.WHITE, private val glowColor: Int = Color.WHITE) :
+    Clip(name, "Path spacing > Draw-on", start, end) {
     override val blocksLight = true
     private val cx = Stage.W / 2; private val cy = Stage.H / 2 + 20f
-    private val path = PathSpacing(Path().apply {
+    private val path = PathSpacing(shape ?: Path().apply {
         moveTo(cx, cy + 120f)
         cubicTo(cx - 260f, cy - 40f, cx - 120f, cy - 220f, cx, cy - 90f)
         cubicTo(cx + 120f, cy - 220f, cx + 260f, cy - 40f, cx, cy + 120f)
@@ -370,10 +378,12 @@ class EmblemClip(start: Double, end: Double, private val drawFrom: Double, priva
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private fun paint(f: Frame, c: Canvas, mask: Boolean) {
         val k = progress(f.t, drawFrom, drawTo, Ease::inOut)
-        line.color = if (mask) Color.BLACK else Color.WHITE
         line.strokeWidth = if (mask) 10f else 4f
-        line.alphaOf(alpha(f.t))
-        if (!mask) { line.maskFilter = Glow.filter(14f + 10f * f.audio.bass); path.drawPart(c, 0f, k, line); line.maskFilter = null }
+        if (!mask) {
+            line.color = glowColor; line.alphaOf(alpha(f.t))
+            line.maskFilter = Glow.filter(14f + 10f * f.audio.bass); path.drawPart(c, 0f, k, line); line.maskFilter = null
+        }
+        line.color = if (mask) Color.BLACK else color; line.alphaOf(alpha(f.t))
         path.drawPart(c, 0f, k, line)
     }
     override fun draw(f: Frame) = paint(f, f.c, false)
@@ -381,10 +391,10 @@ class EmblemClip(start: Double, end: Double, private val drawFrom: Double, priva
 }
 
 /** The Audio engine's bars, placed along an arc (Path spacing), growing in with a stagger. */
-class ArcBarsClip(start: Double, end: Double) : Clip("Bars along an arc", "Path spacing + Audio bars", start, end) {
+class ArcBarsClip(start: Double, end: Double, color: Int = Color.WHITE) : Clip("Bars along an arc", "Path spacing + Audio bars", start, end) {
     private val cx = Stage.W / 2; private val cy = Stage.H / 2 + 20f
     private val arc = PathSpacing(Path().apply { addArc(RectF(cx - 360f, cy - 380f, cx + 360f, cy + 340f), 200f, 140f) })
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
     private val rect = RectF()
     override fun draw(f: Frame) {
         val a = alpha(f.t); val n = 36; val bars = f.audio.bars
@@ -400,8 +410,8 @@ class ArcBarsClip(start: Double, end: Double) : Clip("Bars along an arc", "Path 
 }
 
 /** A row of thin vertical lines with a sideways travelling wave (Wave engine > Side wave + Stagger). */
-class LineWaveClip(start: Double, end: Double) : Clip("Thin line wave", "Wave engine > Side wave", start, end) {
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2f; color = Color.WHITE }
+class LineWaveClip(start: Double, end: Double, color: Int = Color.WHITE) : Clip("Thin line wave", "Wave engine > Side wave", start, end) {
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2f; this.color = color }
     override fun draw(f: Frame) {
         val a = alpha(f.t); val n = 28; val bars = f.audio.bars
         for (i in 0 until n) {
@@ -419,18 +429,20 @@ class LineWaveClip(start: Double, end: Double) : Clip("Thin line wave", "Wave en
 /** Word-by-word line with a highlight box that jumps to the current word (Text animators > WordLine). */
 class WordsClip(name: String, words: List<String>, times: List<Double>, private val y: Float, size: Float,
                 private val color: Int, private val box: Int, start: Double, end: Double,
-                private val x0: Float = Stage.W * 0.16f, private val x1: Float = Stage.W * 0.84f) :
+                private val x0: Float = Stage.W * 0.16f, private val x1: Float = Stage.W * 0.84f,
+                typeface: android.graphics.Typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)) :
     Clip(name, "Text animators", start, end) {
-    private val line = WordLine(words, times, size)
+    private val line = WordLine(words, times, size, typeface)
     override fun draw(f: Frame) = line.draw(f.c, f.t, x0, x1, y, color, box, alpha(f.t))
 }
 
 /** Typewriter caption in a white box with a blinking cursor. */
-class TypewriterClip(text: String, private val x: Float, private val y: Float, start: Double, end: Double) :
+class TypewriterClip(text: String, private val x: Float, private val y: Float, start: Double, end: Double,
+                     private val ink: Int = Color.rgb(60, 55, 80), private val box: Int = Color.WHITE) :
     Clip("Typewriter caption", "Text animators", start, end) {
     override val fade = 0.4
     private val tw = Typewriter(text, 14f, 34f)
-    override fun draw(f: Frame) = tw.draw(f.c, f.t, start + 0.2, x, y, alpha(f.t), Color.rgb(60, 55, 80), Color.WHITE)
+    override fun draw(f: Frame) = tw.draw(f.c, f.t, start + 0.2, x, y, alpha(f.t), ink, box)
 }
 
 // ---------------------------------------------------------------- Finishing
@@ -457,8 +469,122 @@ class GradeClip(private val a: Grade, private val b: Grade, private val mix: Tra
 }
 
 /** Film finish over the graded picture: grain, vignette, warm light leak, letterbox bars ([letterbox] 0..1). */
-class FilmClip(private val letterbox: Track, start: Double, end: Double) : Clip("Film finish", "Effects engine > Film finish", start, end) {
+class FilmClip(private val letterbox: Track, start: Double, end: Double, private val grain: Float = 0.10f,
+               private val vignette: Float = 0.28f, private val leak: Float = 0.6f, private val leakColor: Int = Color.rgb(255, 170, 120)) :
+    Clip("Film finish", "Effects engine > Film finish", start, end) {
     private val film = FilmFinish()
     override fun draw(f: Frame) =
-        film.draw(f.c, f.W.toInt(), f.H.toInt(), f.t, 0.10f, 0.28f, letterbox.at(f.t), 0.6f + 0.4f * f.audio.loud)
+        film.draw(f.c, f.W.toInt(), f.H.toInt(), f.t, grain, vignette, letterbox.at(f.t), leak * (0.6f + 0.4f * f.audio.loud), leakColor)
+}
+
+// ---------------------------------------------------------------- Graphic / poster pieces
+
+/** Any [Emitter] as a clip (embers, snow, confetti…): fades each particle over its life, optional glow. */
+class EmitterClip(name: String, private val em: Emitter, private val color: Int, start: Double, end: Double,
+                  private val glow: Float = 8f, private val opacity: Float = 1f) : Clip(name, "Particle engine", start, end) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+    override fun draw(f: Frame) {
+        val a = alpha(f.t) * opacity
+        val boost = 0.7f + 0.3f * f.audio.high
+        em.forEach(f.t) { x, y, size, age, rot, _ ->
+            p.alphaOf(a * sin(age * PI.toFloat()) * boost)
+            Glow.draw(p, glow, 0.8f) { ParticleDraw.draw(f.c, p, em.shape, x, y, size, rot, em.bitmap) }
+        }
+    }
+}
+
+/**
+ * Perspective grid floor (3D > Grid floor): lines on a ground plane that scroll towards the camera, one cell per
+ * [beatSec] so it moves in time with the music. Brightens with bass.
+ */
+class GridFloorClip(start: Double, end: Double, private val beatSec: Double, private val color: Int = Color.WHITE,
+                    private val floorY: Float = 260f, private val cell: Float = 220f) : Clip("Grid floor", "3D > Grid floor", start, end) {
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2f; this.color = color }
+    private val a3 = FloatArray(3); private val b3 = FloatArray(3)
+    override fun draw(f: Frame) {
+        val a = alpha(f.t) * (0.55f + 0.45f * f.audio.bass)
+        val scroll = ((f.t / beatSec) % 1.0).toFloat() * cell
+        val far = 4200f; val half = 3000f
+        // Lines across (they come towards you).
+        var z = cell - scroll
+        while (z < far) {
+            if (f.cam.project(-half, floorY, z + f.cam.camZ, a3) && f.cam.project(half, floorY, z + f.cam.camZ, b3)) {
+                line.alphaOf(a * (1f - z / far) * 0.6f)
+                f.c.drawLine(a3[0], a3[1], b3[0], b3[1], line)
+            }
+            z += cell
+        }
+        // Lines going away (towards the horizon).
+        var x = -half
+        while (x <= half) {
+            if (f.cam.project(x, floorY, 20f + f.cam.camZ, a3) && f.cam.project(x, floorY, far + f.cam.camZ, b3)) {
+                line.alphaOf(a * 0.35f)
+                f.c.drawLine(a3[0], a3[1], b3[0], b3[1], line)
+            }
+            x += cell
+        }
+    }
+}
+
+/**
+ * Blinds: horizontal slats across a band of the screen. They block the light, so the rays come through as
+ * stripes. [open] (0..1) shrinks the slats; slats drift slowly up.
+ */
+class BlindsClip(start: Double, end: Double, private val top: Float, private val bottom: Float, private val count: Int,
+                 private val open: Track, private val color: Int, private val edge: Int = Color.WHITE) :
+    Clip("Light blinds", "Light > Blockers", start, end) {
+    override val blocksLight = true
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private fun slats(f: Frame, c: Canvas, mask: Boolean) {
+        val gap = (bottom - top) / count
+        val thick = gap * (1f - open.at(f.t)).coerceIn(0.05f, 1f)
+        val drift = ((f.t * 12.0) % gap).toFloat()
+        val a = alpha(f.t)
+        for (i in 0..count) {
+            val y = top + i * gap - drift
+            if (y + thick < top - gap || y > bottom) continue
+            p.color = if (mask) Color.BLACK else color; p.alphaOf(if (mask) 1f else a)
+            c.drawRect(-60f, y, f.W + 60f, y + thick, p)
+            if (!mask) { p.color = edge; p.alphaOf(a * 0.5f); c.drawRect(-60f, y, f.W + 60f, y + 2f, p) }
+        }
+    }
+    override fun draw(f: Frame) = slats(f, f.c, false)
+    override fun drawMask(f: Frame, c: Canvas) { if (alpha(f.t) > 0.3f) slats(f, c, true) }
+}
+
+/** Diagonal stripes that sweep across the screen at each of [times] (a transition / accent). */
+class StripeWipeClip(private val times: List<Double>, private val colors: IntArray, private val dur: Double = 0.9,
+                     start: Double, end: Double) : Clip("Stripe wipes", "Keyframe engine > Transition", start, end) {
+    override val fade = 0.0
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+    override fun draw(f: Frame) {
+        for (tw in times) {
+            if (f.t < tw || f.t > tw + dur + 0.4) continue
+            for ((i, col) in colors.withIndex()) {
+                val k = progress(f.t, tw + i * 0.07, tw + i * 0.07 + dur, Ease::inOut)
+                val x = lerp(-f.W * 0.7f, f.W * 1.5f, k)
+                val w = 220f - i * 40f
+                val skew = f.H * 0.45f
+                path.reset()
+                path.moveTo(x, -10f); path.lineTo(x + w, -10f); path.lineTo(x + w - skew, f.H + 10f); path.lineTo(x - skew, f.H + 10f); path.close()
+                p.color = col
+                f.c.drawPath(path, p)
+            }
+        }
+    }
+}
+
+/** Shapes for [EmblemClip]: a five-point star inside a double ring (a "crest"). */
+object EmblemShapes {
+    fun starCrest(cx: Float = Stage.W / 2, cy: Float = Stage.H / 2 + 10f, r: Float = 200f): Path = Path().apply {
+        for (i in 0..10) {
+            val ang = -PI / 2 + i * PI / 5
+            val rr = if (i % 2 == 0) r else r * 0.42f
+            val x = cx + (rr * kotlin.math.cos(ang)).toFloat(); val y = cy + (rr * kotlin.math.sin(ang)).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        addCircle(cx, cy, r * 1.3f, Path.Direction.CW)
+        addCircle(cx, cy, r * 1.42f, Path.Direction.CW)
+    }
 }

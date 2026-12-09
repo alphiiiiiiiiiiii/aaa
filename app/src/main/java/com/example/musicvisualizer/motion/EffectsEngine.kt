@@ -146,6 +146,10 @@ data class Grade(
         val NEUTRAL = Grade()
         val DREAMY = Grade(1.04f, 0.92f, 0.85f, 0.03f, 0.01f, 0.06f, 1.02f, 0.98f, 1.04f)
         val WARM = Grade(1.06f, 1.08f, 1.1f, 0.0f, 0.02f, 0.05f, 1.08f, 1.0f, 0.9f)
+        /** Crisp poster look: punchy contrast, deep blue shadows. */
+        val BOLD = Grade(1.0f, 1.12f, 1.08f, 0.0f, 0.01f, 0.05f, 1.02f, 1.0f, 1.0f)
+        /** The drop: hotter reds and whites, still blue in the shadows. */
+        val BOLD_HOT = Grade(1.08f, 1.2f, 1.18f, 0.0f, 0.0f, 0.06f, 1.08f, 0.98f, 0.98f)
     }
 }
 
@@ -177,11 +181,12 @@ class FilmFinish {
 
     fun endGrade(c: Canvas) = c.restore()
 
-    fun draw(c: Canvas, w: Int, h: Int, t: Double, grain: Float, vignetteAmt: Float, letterbox: Float, leakAmt: Float) {
+    fun draw(c: Canvas, w: Int, h: Int, t: Double, grain: Float, vignetteAmt: Float, letterbox: Float, leakAmt: Float,
+             leakColor: Int = Color.rgb(255, 170, 120)) {
         if (leakAmt > 0f) {
             val lx = w * (0.15f + 0.7f * (0.5f + 0.5f * Rnd.noise(t.toFloat() * 0.25f, 9)))
             leak.shader = RadialGradient(lx, h * 0.1f, w * 0.55f,
-                intArrayOf(Color.argb((110 * leakAmt).toInt(), 255, 170, 120), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+                intArrayOf((leakColor and 0x00FFFFFF) or ((110 * leakAmt).toInt().coerceIn(0, 255) shl 24), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
             c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), leak)
         }
         if (vignetteAmt > 0f) {
