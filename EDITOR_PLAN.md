@@ -25,8 +25,8 @@ How the parts connect: ARCHITECTURE.md. Resume rule: if a session runs out, cont
 - [x] Cut list: switch shots on beats / every N frames / markers
 - [x] Light rays blocked by layers ("blocks light")
 - [x] Motion blur on export
-- [ ] Depth-of-field blur
-- [ ] Text on a path
+- [x] Depth-of-field blur (layer Depth + project Focus / Blur strength, keyframeable rack focus)
+- [x] Text on a path (arc, circle, wave; Slide along)
 ## Phase 5: output
 - [x] MP4 export with the song's audio, PNG sequence (optionally transparent)
 - [x] Templates (built-in + save your own), palette from album cover + recolour

@@ -43,12 +43,24 @@ class EffectsPass {
         if (old != null && old.width == like.width && old.height == like.height && !old.isRecycled) old.also { it.eraseColor(Color.TRANSPARENT) }
         else Bitmap.createBitmap(like.width, like.height, Bitmap.Config.ARGB_8888)
 
-    private fun needsBuffer(l: Layer) = l.effects.isNotEmpty()
+    /**
+     * Depth of field: blur radius for [l] from its "depth" and the project's "focus" depth and "dof" strength
+     * (blur pixels per 100 depth units away from focus). Both are keyframeable, so focus can rack between layers.
+     */
+    fun depthBlur(ctx: DrawCtx, l: Layer): Float {
+        val strength = ctx.p.props["dof"]?.at(ctx.frame) ?: return 0f
+        if (strength <= 0f) return 0f
+        val depth = l.props["depth"]?.at(ctx.frame) ?: 0f
+        val focus = ctx.p.props["focus"]?.at(ctx.frame) ?: 0f
+        return (kotlin.math.abs(depth - focus) / 100f * strength).coerceAtMost(120f)
+    }
 
-    /** Starts drawing [l] into its own buffer if it has effects; returns that canvas (or null = draw directly). */
+    private fun needsBuffer(ctx: DrawCtx, l: Layer) = l.effects.isNotEmpty() || depthBlur(ctx, l) * scale >= 1f
+
+    /** Starts drawing [l] into its own buffer if it has effects or depth blur; returns that canvas (or null = draw directly). */
     fun beginLayer(target: Canvas, ctx: DrawCtx, l: Layer): Canvas? {
         val f = frame ?: return null
-        if (l.effects.isEmpty() || !needsBuffer(l)) return null
+        if (!needsBuffer(ctx, l)) return null
         val b = buffer(layerBuf, f).also { layerBuf = it }
         return Canvas(b).also { it.scale(scale, scale) }
     }
@@ -68,6 +80,8 @@ class EffectsPass {
                 else -> {}
             }
         }
+        val dof = (depthBlur(ctx, l) * scale).toInt()
+        if (dof >= 1) Blur.apply(buf, dof)
         composite(target, buf, l.effects, ctx, l)
     }
 

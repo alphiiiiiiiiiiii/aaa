@@ -180,9 +180,13 @@ internal fun ColorRow(label: String, current: Int, extra: List<Int>, onPick: (In
  * animated). Changing an animated property sets a key at the playhead automatically.
  */
 @Composable
-internal fun PropRow(st: EditorState, l: Layer, key: String, label: String, def: Float, min: Float, max: Float, step: Float = (max - min) / 100f) {
+internal fun PropRow(st: EditorState, l: Layer, key: String, label: String, def: Float, min: Float, max: Float, step: Float = (max - min) / 100f) =
+    AnimRow(st, l.p(key, def), label, min, max, step)
+
+/** Slider, ± buttons, keyframe toggle and easing for any animatable value (a layer's or the project's). */
+@Composable
+internal fun AnimRow(st: EditorState, prop: AnimProp, label: String, min: Float, max: Float, step: Float = (max - min) / 100f) {
     val f = st.shownFrame
-    val prop: AnimProp = l.p(key, def)
     val v = prop.at(f.toDouble())
     val keyHere = prop.keyAt(f)
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -291,6 +295,7 @@ private fun LayerPanel(st: EditorState, pk: EditorPickers) {
     PropRow(st, l, "scale", "Scale", 1f, 0f, 5f, 0.01f)
     PropRow(st, l, "rotation", "Rotation", 0f, -360f, 360f, 1f)
     PropRow(st, l, "opacity", "Opacity", 1f, 0f, 1f, 0.01f)
+    PropRow(st, l, "depth", "Depth", 0f, -1000f, 1000f, 10f)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         val f = st.shownFrame
         SmallButton("Center") { st.edit { l.p("x", pr.width / 2f).set(f, pr.width / 2f); l.p("y", pr.height / 2f).set(f, pr.height / 2f) } }
@@ -360,6 +365,13 @@ private fun TypeSettings(st: EditorState, l: Layer, pk: EditorPickers) {
             PropRow(st, l, "inDur", "In frames", 12f, 1f, 60f, 1f)
             PropRow(st, l, "outDur", "Out frames", 8f, 1f, 60f, 1f)
             PropRow(st, l, "stagger", "Stagger", 2f, 0f, 20f, 0.5f)
+            Sub("Text on a path")
+            Chips(com.example.musicvisualizer.editor.TextPath.kinds, l.s("path", "none")) { v -> st.edit { l.str["path"] = v } }
+            when (l.s("path", "none")) {
+                "arc", "circle" -> PropRow(st, l, "pathBend", "Radius", 600f, -2000f, 2000f, 10f)
+                "wave" -> { PropRow(st, l, "pathAmp", "Wave height", 60f, -400f, 400f, 2f); PropRow(st, l, "pathLen", "Wave length", 600f, 20f, 3000f, 10f) }
+            }
+            if (l.s("path", "none") != "none") PropRow(st, l, "pathShift", "Slide along", 0f, -4000f, 4000f, 5f)
             if (l.type == LayerType.LYRICS) {
                 Toggle("Highlight box on sung word (Second color)", l.s("box", "0") == "1") { v -> st.edit { l.str["box"] = if (v) "1" else "0" } }
                 PropRow(st, l, "hold", "Hold frames", 0f, 0f, 60f, 1f)
@@ -514,6 +526,7 @@ private fun ProjectPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPic
     Chips(listOf("24" to "24", "30" to "30", "60" to "60"), pr.fps.toString()) { v ->
         st.edit { p -> val k = v.toInt() / p.fps.toDouble(); p.fps = v.toInt(); p.durationFrames = (p.durationFrames * k).toInt()
             p.layers.forEach { l -> l.startFrame = (l.startFrame * k).toInt(); l.endFrame = (l.endFrame * k).toInt(); l.props.values.forEach { pp -> pp.keys.replaceAll { kf -> kf.copy(frame = (kf.frame * k).toInt()) } } }
+            p.props.values.forEach { pp -> pp.keys.replaceAll { kf -> kf.copy(frame = (kf.frame * k).toInt()) } }
             p.markers.replaceAll { (it * k).toInt() }; p.lyricWords.replaceAll { it.copy(frame = (it.frame * k).toInt()) } }
         st.refreshBeats()
     }
@@ -543,6 +556,10 @@ private fun ProjectPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPic
         if (st.palette.isNotEmpty()) SmallButton("Recolor whole project") { st.edit { Templates.recolor(it, st.palette) } }
     }
     if (st.palette.isNotEmpty()) Sub("Palette added at the start of every color row.")
+    Header("Depth of field")
+    Sub("Each layer has a Depth (Layer > Transform). Layers away from the focus depth get blurred. Keyframe Focus to rack focus.")
+    AnimRow(st, pr.p("dof", 0f), "Blur strength", 0f, 40f, 0.5f)
+    AnimRow(st, pr.p("focus", 0f), "Focus depth", -1000f, 1000f, 10f)
     Header("Preview")
     Chips(listOf("0.33" to "Fast", "0.5" to "Normal", "1.0" to "Full"), st.previewQuality.toString()) { v -> st.previewQuality = v.toFloat() }
     Header("Templates")

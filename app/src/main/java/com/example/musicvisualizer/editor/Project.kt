@@ -163,6 +163,9 @@ class Project(var name: String) {
     val lyricWords = ArrayList<LyricWord>()
     /** User markers (frames) on the timeline. */
     val markers = ArrayList<Int>()
+    /** Animatable project-wide values (e.g. depth of field: "focus", "dof"), same keyframes as layer props. */
+    val props = LinkedHashMap<String, AnimProp>()
+    fun p(key: String, def: Float = 0f): AnimProp = props.getOrPut(key) { AnimProp(def) }
 
     val durationSec get() = durationFrames / fps.toDouble()
     fun layer(id: Int) = layers.firstOrNull { it.id == id }
@@ -174,6 +177,7 @@ class Project(var name: String) {
         put("nextId", nextId); put("lyrics", lyricsText)
         put("words", JSONArray().apply { lyricWords.forEach { put(JSONArray().put(it.text).put(it.frame).put(it.line)) } })
         put("markers", JSONArray().apply { markers.forEach { put(it) } })
+        put("props", JSONObject().apply { props.forEach { (k, v) -> put(k, v.toJson()) } })
         put("layers", JSONArray().apply { layers.forEach { put(it.toJson()) } })
     }
 
@@ -185,6 +189,7 @@ class Project(var name: String) {
             nextId = o.optInt("nextId", 1); lyricsText = o.optString("lyrics", "")
             o.optJSONArray("words")?.let { a -> for (i in 0 until a.length()) { val w = a.getJSONArray(i); lyricWords.add(LyricWord(w.getString(0), w.getInt(1), w.optInt(2))) } }
             o.optJSONArray("markers")?.let { a -> for (i in 0 until a.length()) markers.add(a.getInt(i)) }
+            o.optJSONObject("props")?.let { pr -> pr.keys().forEach { k -> props[k] = AnimProp.fromJson(pr.get(k), 0f) } }
             o.optJSONArray("layers")?.let { a -> for (i in 0 until a.length()) layers.add(Layer.fromJson(a.getJSONObject(i))) }
             nextId = maxOf(nextId, (layers.maxOfOrNull { it.id } ?: 0) + 1)
         }

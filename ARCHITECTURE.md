@@ -98,10 +98,14 @@ EditorState.renderPreview()  /  ProjectExport.run()
           EffectsPass.beginLayer()   (own buffer when the layer has effects or a matte)
           LayerDraw.draw()           Shape / Text+Lyrics (TextLayer) / Image / Video (VideoFrames) /
                                      Sequence / Drawing / Generator (Generator.kt → motion clips & generators)
-          EffectsPass.endLayer()     blur, invert, RGB split, tint, track matte (in / out)
+          EffectsPass.endLayer()     blur, invert, RGB split, tint, track matte (in / out),
+                                     depth of field (layer "depth" vs project "focus" × "dof")
         Adjustment layers: EffectsPass.adjust() = grade, film finish, flash, invert, RGB split on everything below
         Light rays: LightRays + every layer with "blocks light" drawn as a silhouette
 ```
+- Text on a path: `TextPath` (TextLayer.kt) builds an arc / circle / wave and places letters with Path spacing.
+- `Project.props`: project-wide animatable values (depth of field "focus" and "dof"), keyframed like layer props;
+  the panel row for any animatable value is `AnimRow` (`PropRow` = AnimRow for a layer prop).
 - `Cuts.kt`: a Cut list layer switches between its child layers (shots) on beats, every N frames or on markers.
 - `BeatMap.kt`: beats, BPM and sections from Song analysis, turned into project frames (used by snapping, cuts, ruler).
 - `Lyrics.kt`: `.lrc` import (line and word timing) and `LyricSync` (tap along while the song plays).
@@ -140,7 +144,7 @@ EditorState.renderPreview()  /  ProjectExport.run()
 13. Export crash fix: software canvas + YUV encoder input; crash log.
 14. **Editor** (this step): project model with frame keyframes → renderer + effects pass → text/lyrics, media,
     drawings, generators, cut lists → beat map, lyric sync → templates, palette → MP4 with song audio and PNG export
-    → editor screen, timeline and panels → wired into the view model.
+    → editor screen, timeline and panels → wired into the view model → depth of field and text on a path.
 
 ## 6. Where to add things (reuse first)
 
