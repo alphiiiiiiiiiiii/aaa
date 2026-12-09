@@ -36,5 +36,8 @@ object ProjectStore {
         } catch (_: Throwable) { null }
     }
 
+    /** Imported pictures, videos and frames (Project panel > Media). */
+    fun media(c: Context): List<File> = dir(c, "media").listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+
     fun fonts(c: Context): List<File> = dir(c, "fonts").listFiles()?.sortedBy { it.name } ?: emptyList()
 }

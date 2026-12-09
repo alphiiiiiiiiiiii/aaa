@@ -30,7 +30,26 @@ class EditorState(private val app: Context) {
     var previewQuality by mutableFloatStateOf(0.5f)
     var snapBeats by mutableStateOf(true)
     var showSafeArea by mutableStateOf(false)
-    var drawMode by mutableStateOf(false)
+    /** Tool bar: select, hand (pan/zoom the view), zoom, text, shape, pen (S Pen drawing). */
+    var tool by mutableStateOf("select")
+    var shapeKind by mutableStateOf("rect")
+    var drawMode: Boolean
+        get() = tool == "pen"
+        set(v) { tool = if (v) "pen" else "select" }
+    /** Viewer zoom (0 = fit to the panel, else screen px per project px) and pan offset in screen px. */
+    var viewZoom by mutableFloatStateOf(0f)
+    var viewPanX by mutableFloatStateOf(0f)
+    var viewPanY by mutableFloatStateOf(0f)
+    /** Time the last preview frame took to render (ms), shown under the viewer and timeline. */
+    var renderMs by mutableFloatStateOf(0f)
+    /** Layers twirled open in the timeline (their animatable properties show as rows). */
+    var expanded by mutableStateOf(setOf<Int>())
+    /** Open dialog: "projects" (new/open), "comp" (composition settings), "rename", or null. */
+    var dialog by mutableStateOf<String?>(null)
+    var leftTab by mutableStateOf("project")
+    var bottomTab by mutableStateOf("comp")
+    var rightSection by mutableStateOf<String?>(null)
+    var layerSearch by mutableStateOf("")
     var brushWidth by mutableFloatStateOf(8f)
     var panel by mutableStateOf("layer") // layer | add | project | lyrics | export | projects
     var message by mutableStateOf<String?>(null)
@@ -122,13 +141,18 @@ class EditorState(private val app: Context) {
         maybeSave()
     }
 
+    /** The last rendered preview (for thumbnails), without rendering again. */
+    fun lastPreview(): Bitmap? = preview
+
     /** Renders the preview bitmap for the current frame (project size x preview quality). */
     fun renderPreview(): Bitmap {
         val q = previewQuality
         val w = (project.width * q).toInt().coerceAtLeast(16); val h = (project.height * q).toInt().coerceAtLeast(16)
         val b = preview?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { preview?.recycle(); preview = it }
         if (!playing) (offline ?: MotionAudio.Offline(analysis, project.songStartSec).also { offline = it }).fill(audio, frame / project.fps, 1f / project.fps)
+        val t0 = System.nanoTime()
         renderer.renderFrame(b, project, frame, audio, q, soloId)
+        renderMs = renderMs * 0.8f + (System.nanoTime() - t0) / 1e6f * 0.2f
         return b
     }
 
@@ -162,6 +186,14 @@ class EditorState(private val app: Context) {
         selectedId = l.id
         return l
     }
+
+    /** Long timecode h:mm:ss:ff (timeline header). */
+    fun longTimecode(f: Int = shownFrame): String {
+        val fps = project.fps; val s = f / fps
+        return "%d:%02d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60, f % fps)
+    }
+
+    fun toggleExpanded(id: Int) { expanded = if (id in expanded) expanded - id else expanded + id }
 
     fun timecode(f: Int = shownFrame): String {
         val fps = project.fps

@@ -69,9 +69,7 @@ fun rememberEditorPickers(vm: VisualizerViewModel): EditorPickers {
     val song = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { persist(uri); vm.editorSetSong(uri) } }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) ProjectStore.importFile(context, uri, "media", "img")?.let { path ->
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeFile(path, o)
-            val sc = minOf(st.project.width * 0.6f / o.outWidth.coerceAtLeast(1), st.project.height * 0.6f / o.outHeight.coerceAtLeast(1))
-            st.addLayer(LayerType.IMAGE, "Image") { str["path"] = path; p("w").value = o.outWidth * sc; p("h").value = o.outHeight * sc }
+            addImageLayer(st, path)
         }
     }
     val video = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -80,12 +78,7 @@ fun rememberEditorPickers(vm: VisualizerViewModel): EditorPickers {
             Thread {
                 val path = ProjectStore.importFile(context, uri, "media", "mp4")
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    if (path == null) st.note("Couldn't read that video.") else {
-                        val sz = st.renderer.media().video.size(path) ?: (1280 to 720)
-                        val sc = minOf(st.project.width * 0.6f / sz.first, st.project.height * 0.6f / sz.second)
-                        st.addLayer(LayerType.VIDEO, "Video clip") { str["path"] = path; p("w").value = sz.first * sc; p("h").value = sz.second * sc }
-                        st.note("Video added. Preview shows it at lower quality; export uses every frame at full size.")
-                    }
+                    if (path == null) st.note("Couldn't read that video.") else addVideoLayer(st, path)
                 }
             }.start()
         }
@@ -123,40 +116,50 @@ fun rememberEditorPickers(vm: VisualizerViewModel): EditorPickers {
     }
 }
 
-@Composable
-fun SidePanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPickers, modifier: Modifier) {
-    st.version.intValue; st.shownFrame
-    Column(modifier.background(ED_PANEL).verticalScroll(rememberScrollState()).padding(8.dp)) {
-        when (st.panel) {
-            "add" -> AddPanel(st, pk)
-            "project" -> ProjectPanel(vm, st, pk)
-            "lyrics" -> LyricsPanel(vm, st, pk)
-            "export" -> ExportPanel(vm, st)
-            "projects" -> ProjectsPanel(st)
-            else -> LayerPanel(st, pk)
-        }
-        Spacer(Modifier.height(40.dp))
-    }
-}
-
 // ------------------------------------------------------------------ small building blocks
 
-@Composable internal fun Header(t: String) = Text(t, color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
-@Composable internal fun Sub(t: String) = Text(t, color = ED_SUB, fontSize = 11.sp)
+@Composable internal fun Header(t: String) = Text(t, color = ED_TEXT, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+@Composable internal fun Sub(t: String) = Text(t, color = ED_SUB, fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp))
+
+/** Adds an image file (already in app storage) as a layer sized to 60% of the frame. Also used by the Project panel. */
+internal fun addImageLayer(st: EditorState, path: String) {
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeFile(path, o)
+    val sc = minOf(st.project.width * 0.6f / o.outWidth.coerceAtLeast(1), st.project.height * 0.6f / o.outHeight.coerceAtLeast(1))
+    st.addLayer(LayerType.IMAGE, "Image") { str["path"] = path; p("w").value = o.outWidth * sc; p("h").value = o.outHeight * sc }
+}
+
+/** Adds a video file (already in app storage) as a layer sized to 60% of the frame. */
+internal fun addVideoLayer(st: EditorState, path: String) {
+    val sz = st.renderer.media().video.size(path) ?: (1280 to 720)
+    val sc = minOf(st.project.width * 0.6f / sz.first, st.project.height * 0.6f / sz.second)
+    st.addLayer(LayerType.VIDEO, "Video clip") { str["path"] = path; p("w").value = sz.first * sc; p("h").value = sz.second * sc }
+    st.note("Video added. Preview shows it at lower quality; export uses every frame at full size.")
+}
+
+/** Adds effect [k] to [l] with a sensible starting amount. */
+internal fun addEffect(st: EditorState, l: Layer, k: String) {
+    st.edit { l.effects.add(LayerEffect(k, AnimProp(when (k) { Fx.BLUR -> 12f; Fx.RGB -> 8f; else -> 1f }), if (k == Fx.TINT) 0xFFE61E2D.toInt() else if (k == Fx.FLASH) -1 else 0)) }
+}
 
 @Composable
 internal fun Chips(options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         options.forEach { (id, label) ->
-            Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (id == selected) Color(0x887E8CE0) else Color(0x14FFFFFF))
-                .clickable { onPick(id) }.padding(horizontal = 10.dp, vertical = 5.dp)) { Text(label, color = Color.White, fontSize = 11.sp) }
+            Box(Modifier.clip(RoundedCornerShape(3.dp)).background(if (id == selected) ED_ACCENT else Color(0xFF333333))
+                .clickable { onPick(id) }.padding(horizontal = 9.dp, vertical = 5.dp)) { Text(label, color = Color.White, fontSize = 11.sp) }
         }
     }
 }
 
 @Composable
-internal fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) =
-    Chips(listOf("1" to "$label: on", "0" to "$label: off"), if (on) "1" else "0") { onChange(it == "1") }
+internal fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.clickable { onChange(!on) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(16.dp).clip(RoundedCornerShape(3.dp)).background(if (on) ED_ACCENT else Color(0xFF1E1E1E)).border(1.dp, Color(0xFF4A4A4A), RoundedCornerShape(3.dp)),
+            contentAlignment = Alignment.Center) { if (on) Text("✓", color = Color.White, fontSize = 11.sp) }
+        Text("  $label", color = ED_TEXT, fontSize = 12.sp)
+    }
+}
 
 private val SWATCHES = listOf(0xFFFFFFFF, 0xFF000000, 0xFFE61E2D, 0xFF0A1646, 0xFF2448BE, 0xFF7896FF, 0xFFF7B8D0, 0xFFFFD9A8, 0xFFBDEBD9,
     0xFF19B5B0, 0xFFFFEB3B, 0xFF6E9B5A, 0xFF46405F, 0xFFF4F8F2, 0xFF1E3A5A, 0xFFB9A8FF).map { it.toInt() }
@@ -190,17 +193,16 @@ internal fun AnimRow(st: EditorState, prop: AnimProp, label: String, min: Float,
     val v = prop.at(f.toDouble())
     val keyHere = prop.keyAt(f)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = ED_SUB, fontSize = 11.sp, modifier = Modifier.width(70.dp))
-        Slider(v.coerceIn(min, max), { nv -> st.edit { prop.set(f, nv) } }, Modifier.weight(1f).height(28.dp), valueRange = min..max)
-        Text("−", color = Color.White, modifier = Modifier.clickable { st.edit { prop.set(f, v - step) } }.padding(4.dp))
-        Text(fmt(v), color = Color.White, fontSize = 11.sp, modifier = Modifier.width(48.dp))
-        Text("+", color = Color.White, modifier = Modifier.clickable { st.edit { prop.set(f, v + step) } }.padding(4.dp))
-        Text(if (keyHere != null) "◆" else if (prop.animated) "◇" else "·", color = if (prop.animated) Color(0xFFFFEB3B) else ED_SUB, fontSize = 15.sp,
-            modifier = Modifier.clickable { st.edit { prop.toggleKey(f, v) } }.padding(4.dp))
+        Box(Modifier.size(22.dp).clickable { st.edit { prop.toggleKey(f, v) } }, contentAlignment = Alignment.Center) {
+            Glyph(if (keyHere != null) "diamond" else if (prop.animated) "diamondOutline" else "stopwatch", 12.dp, if (prop.animated) ED_ACCENT else ED_SUB)
+        }
+        Text(label, color = ED_TEXT, fontSize = 11.sp, modifier = Modifier.width(78.dp))
+        ScrubValue(v, step) { nv -> st.edit { prop.set(f, nv) } }
+        Slider(v.coerceIn(min, max), { nv -> st.edit { prop.set(f, nv) } }, Modifier.weight(1f).height(26.dp), valueRange = min..max, colors = edSlider())
     }
     if (keyHere != null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("  ease →", color = ED_SUB, fontSize = 10.sp)
+            Text("      ease", color = ED_SUB, fontSize = 10.sp)
             Chips(KeyEase.entries.map { it.name to it.label }, keyHere.ease.name) { e ->
                 st.edit { val i = prop.keys.indexOf(keyHere); if (i >= 0) prop.keys[i] = keyHere.copy(ease = KeyEase.valueOf(e)) }
             }
@@ -208,18 +210,21 @@ internal fun AnimRow(st: EditorState, prop: AnimProp, label: String, min: Float,
     }
 }
 
+@Composable
+internal fun edSlider() = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color(0xFFDDDDDD), activeTrackColor = ED_ACCENT, inactiveTrackColor = Color(0xFF3A3A3A))
+
 private fun fmt(v: Float) = if (kotlin.math.abs(v) >= 100) v.roundToInt().toString() else "%.2f".format(v)
 
 @Composable
 internal fun FrameStepper(st: EditorState, label: String, value: Int, set: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, color = ED_SUB, fontSize = 11.sp, modifier = Modifier.width(48.dp))
-        SmallButton("−1s") { st.edit { set(value - st.project.fps) } }
-        SmallButton("−1") { st.edit { set(value - 1) } }
+        EdButton("−1s") { st.edit { set(value - st.project.fps) } }
+        EdButton("−1") { st.edit { set(value - 1) } }
         Text("${st.timecode(value)}", color = Color.White, fontSize = 11.sp)
-        SmallButton("+1") { st.edit { set(value + 1) } }
-        SmallButton("+1s") { st.edit { set(value + st.project.fps) } }
-        SmallButton("⇤ here") { st.edit { set(st.shownFrame) } }
+        EdButton("+1") { st.edit { set(value + 1) } }
+        EdButton("+1s") { st.edit { set(value + st.project.fps) } }
+        EdButton("⇤ here") { st.edit { set(st.shownFrame) } }
     }
 }
 
@@ -231,59 +236,77 @@ internal fun TextBox(value: String, label: String, lines: Int = 1, onChange: (St
 
 // ------------------------------------------------------------------ panels
 
-@Composable
-private fun AddPanel(st: EditorState, pk: EditorPickers) {
-    val pr = st.project
-    Header("Add a layer (starts at the playhead)")
-    Sub("Shapes")
-    Chips(listOf("rect" to "Rectangle", "ellipse" to "Circle", "star" to "Star", "polygon" to "Polygon", "line" to "Line"), "") { k ->
-        st.addLayer(LayerType.SHAPE, k.replaceFirstChar { it.uppercase() }) { str["shape"] = k; color = 0xFFE61E2D.toInt(); if (k == "line") { p("stroke").value = 6f; p("h").value = 0f } }
-    }
-    Sub("Text")
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SmallButton("Text") { st.addLayer(LayerType.TEXT, "Text") { str["text"] = "TEXT"; str["in"] = "fadeUp" } }
-        SmallButton("Lyrics (synced)") { st.addLayer(LayerType.LYRICS, "Lyrics") { str["in"] = "fadeUp"; str["unit"] = "word"; p("size").value = 72f; p("y").value = pr.height * 0.8f } }
-    }
-    Sub("Media")
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SmallButton("Image") { pk.image() }
-        SmallButton("Video clip") { pk.video() }
-        SmallButton("Frame sequence (PNGs)") { pk.sequence() }
-        SmallButton("Drawing (S Pen)") { st.addLayer(LayerType.DRAWING, "Drawing") { color = 0xFF111111.toInt(); p("x").value = 0f; p("y").value = 0f }; st.drawMode = true }
-    }
-    Sub("Generators (procedural)")
-    Column { Generator.kinds.chunked(3).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 2.dp)) {
-            row.forEach { (k, label) -> SmallButton(label) { st.addLayer(LayerType.GENERATOR, label) { str["gen"] = k; if (k == "rays") { color = 0xFFE61E2D.toInt(); color2 = 0xFFFFE1E1.toInt() } } } }
+/**
+ * Every "new layer" command in one place, used by the Layer menu, the tool bar (text/shape tools) and the
+ * Effects & Presets panel. [x]/[y] = where on the frame (null = centre).
+ */
+internal object LayerPresets {
+    val shapes = listOf("rect" to "Rectangle", "ellipse" to "Circle", "star" to "Star", "polygon" to "Polygon", "line" to "Line")
+    val structure = listOf("text" to "Text", "lyrics" to "Lyrics (synced)", "drawing" to "Drawing (S Pen)", "group" to "Group (null)", "cuts" to "Cut list")
+    val adjust = listOf("grade" to "Adjustment: color grade", "film" to "Adjustment: film finish", "invert" to "Invert flash", "flash" to "White flash")
+
+    fun add(st: EditorState, id: String, x: Float? = null, y: Float? = null) {
+        val pr = st.project
+        fun Layer.at() { x?.let { p("x", pr.width / 2f).value = it }; y?.let { p("y", pr.height / 2f).value = it } }
+        when (id) {
+            "rect", "ellipse", "star", "polygon", "line" -> st.addLayer(LayerType.SHAPE, shapes.first { it.first == id }.second) {
+                str["shape"] = id; color = 0xFFE61E2D.toInt(); if (id == "line") { p("stroke").value = 6f; p("h").value = 0f }; at() }
+            "text" -> st.addLayer(LayerType.TEXT, "Text") { str["text"] = "TEXT"; str["in"] = "fadeUp"; at() }
+            "lyrics" -> st.addLayer(LayerType.LYRICS, "Lyrics") { str["in"] = "fadeUp"; str["unit"] = "word"; p("size").value = 72f; p("y").value = pr.height * 0.8f; at() }
+            "drawing" -> { st.addLayer(LayerType.DRAWING, "Drawing") { color = 0xFF111111.toInt(); p("x").value = 0f; p("y").value = 0f }; st.tool = "pen" }
+            "group" -> st.addLayer(LayerType.GROUP, "Group") { at() }
+            "cuts" -> { st.addLayer(LayerType.CUTS, "Cut list") { str["cutMode"] = "beats" }; st.note("Cut list added: set other layers' Parent to it; one shows at a time, switching on each cut.") }
+            "grade" -> st.addLayer(LayerType.ADJUST, "Color grade") { effects.add(LayerEffect(Fx.GRADE, AnimProp(1f))) }
+            "film" -> st.addLayer(LayerType.ADJUST, "Film finish") { effects.add(LayerEffect(Fx.FILM, AnimProp(1f))); color2 = 0xFFFF6040.toInt() }
+            "invert" -> st.addLayer(LayerType.ADJUST, "Invert") { endFrame = startFrame + 3; effects.add(LayerEffect(Fx.INVERT, AnimProp(1f))) }
+            "flash" -> st.addLayer(LayerType.ADJUST, "Flash") { endFrame = startFrame + 10; effects.add(LayerEffect(Fx.FLASH, AnimProp(1f), 0xFFFFFFFF.toInt()))
+                p("opacity", 1f).also { o -> o.keys.add(com.example.musicvisualizer.editor.Keyframe(startFrame, 1f, KeyEase.OUT)); o.keys.add(com.example.musicvisualizer.editor.Keyframe(startFrame + 9, 0f)) } }
+            else -> Generator.kinds.firstOrNull { it.first == id }?.let { (k, label) ->
+                st.addLayer(LayerType.GENERATOR, label) { str["gen"] = k; if (k == "rays") { color = 0xFFE61E2D.toInt(); color2 = 0xFFFFE1E1.toInt() } } }
         }
-    } }
-    Sub("Structure and effects")
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SmallButton("Group (null)") { st.addLayer(LayerType.GROUP, "Group") {} }
-        SmallButton("Cut list") { st.addLayer(LayerType.CUTS, "Cut list") { str["cutMode"] = "beats" }; st.note("Cut list added: set other layers' Parent to it; one shows at a time, switching on each cut.") }
-        SmallButton("Adjustment: grade") { st.addLayer(LayerType.ADJUST, "Color grade") { effects.add(LayerEffect(Fx.GRADE, AnimProp(1f))) } }
-        SmallButton("Adjustment: film") { st.addLayer(LayerType.ADJUST, "Film finish") { effects.add(LayerEffect(Fx.FILM, AnimProp(1f))); color2 = 0xFFFF6040.toInt() } }
-        SmallButton("Invert flash") { st.addLayer(LayerType.ADJUST, "Invert") { endFrame = startFrame + 3; effects.add(LayerEffect(Fx.INVERT, AnimProp(1f))) } }
-        SmallButton("Flash") { st.addLayer(LayerType.ADJUST, "Flash") { endFrame = startFrame + 10; effects.add(LayerEffect(Fx.FLASH, AnimProp(1f), 0xFFFFFFFF.toInt())); p("opacity", 1f).also { o -> o.keys.add(com.example.musicvisualizer.editor.Keyframe(startFrame, 1f, KeyEase.OUT)); o.keys.add(com.example.musicvisualizer.editor.Keyframe(startFrame + 9, 0f)) } } }
     }
 }
 
 @Composable
-private fun LayerPanel(st: EditorState, pk: EditorPickers) {
+internal fun AddPanel(st: EditorState, pk: EditorPickers) {
+    Sub("New layers start at the playhead.")
+    Header("Shapes")
+    Chips(LayerPresets.shapes, "") { LayerPresets.add(st, it) }
+    Header("Text and structure")
+    Chips(LayerPresets.structure, "") { LayerPresets.add(st, it) }
+    Header("Media")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        EdButton("Image") { pk.image() }
+        EdButton("Video clip") { pk.video() }
+        EdButton("Frame sequence (PNGs)") { pk.sequence() }
+    }
+    Header("Generators")
+    Column { Generator.kinds.chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 2.dp)) {
+            row.forEach { (k, label) -> EdButton(label) { LayerPresets.add(st, k) } }
+        }
+    } }
+    Header("Adjustments")
+    Chips(LayerPresets.adjust, "") { LayerPresets.add(st, it) }
+}
+
+@Composable
+internal fun LayerPanel(st: EditorState, pk: EditorPickers, withEffects: Boolean = true) {
     val l = st.selected
     if (l == null) {
-        Header("Nothing selected")
-        Sub("Tap something on the stage or a row in the timeline. Use + Add to create layers.")
+        Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+            Text("Select a layer to see its properties", color = ED_SUB, fontSize = 12.sp)
+        }
         return
     }
     val pr = st.project
     Header("${l.type.label}: ${l.name}")
     TextBox(l.name, "Name") { v -> st.edit { l.name = v } }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SmallButton("Duplicate") { val c = l.copy(pr.nextId++); st.edit { it.layers.add(it.layers.indexOf(l) + 1, c) }; st.selectedId = c.id }
-        SmallButton("Forward") { st.edit { val i = it.layers.indexOf(l); if (i < it.layers.size - 1) { it.layers.removeAt(i); it.layers.add(i + 1, l) } } }
-        SmallButton("Backward") { st.edit { val i = it.layers.indexOf(l); if (i > 0) { it.layers.removeAt(i); it.layers.add(i - 1, l) } } }
-        SmallButton("Delete", danger = true) { st.edit { it.layers.remove(l); it.layers.forEach { o -> if (o.parent == l.id) o.parent = 0 } }; st.selectedId = 0 }
+        EdButton("Duplicate") { val c = l.copy(pr.nextId++); st.edit { it.layers.add(it.layers.indexOf(l) + 1, c) }; st.selectedId = c.id }
+        EdButton("Forward") { st.edit { val i = it.layers.indexOf(l); if (i < it.layers.size - 1) { it.layers.removeAt(i); it.layers.add(i + 1, l) } } }
+        EdButton("Backward") { st.edit { val i = it.layers.indexOf(l); if (i > 0) { it.layers.removeAt(i); it.layers.add(i - 1, l) } } }
+        EdButton("Delete", danger = true) { st.edit { it.layers.remove(l); it.layers.forEach { o -> if (o.parent == l.id) o.parent = 0 } }; st.selectedId = 0 }
     }
     Header("Time")
     FrameStepper(st, "Start", l.startFrame) { l.startFrame = it.coerceIn(0, l.endFrame - 1) }
@@ -296,16 +319,6 @@ private fun LayerPanel(st: EditorState, pk: EditorPickers) {
     PropRow(st, l, "rotation", "Rotation", 0f, -360f, 360f, 1f)
     PropRow(st, l, "opacity", "Opacity", 1f, 0f, 1f, 0.01f)
     PropRow(st, l, "depth", "Depth", 0f, -1000f, 1000f, 10f)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val f = st.shownFrame
-        SmallButton("Center") { st.edit { l.p("x", pr.width / 2f).set(f, pr.width / 2f); l.p("y", pr.height / 2f).set(f, pr.height / 2f) } }
-        SmallButton("Center H") { st.edit { l.p("x", pr.width / 2f).set(f, pr.width / 2f) } }
-        SmallButton("Center V") { st.edit { l.p("y", pr.height / 2f).set(f, pr.height / 2f) } }
-        SmallButton("Left") { st.edit { l.p("x").set(f, pr.width * 0.1f) } }
-        SmallButton("Right") { st.edit { l.p("x").set(f, pr.width * 0.9f) } }
-        SmallButton("Top") { st.edit { l.p("y").set(f, pr.height * 0.1f) } }
-        SmallButton("Bottom") { st.edit { l.p("y").set(f, pr.height * 0.9f) } }
-    }
     Sub("Parent (moves with it; a Cut list parent makes this a shot)")
     Chips(listOf("0" to "None") + pr.layers.filter { it !== l && (it.type == LayerType.GROUP || it.type == LayerType.CUTS || it.type == LayerType.SHAPE || it.type == LayerType.TEXT) }.map { it.id.toString() to it.name },
         l.parent.toString()) { v -> st.edit { l.parent = v.toInt() } }
@@ -319,7 +332,7 @@ private fun LayerPanel(st: EditorState, pk: EditorPickers) {
     Header("Music reaction (off unless you turn it up)")
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Amount", color = ED_SUB, fontSize = 11.sp, modifier = Modifier.width(70.dp))
-        Slider(l.musicAmount, { v -> st.edit { l.musicAmount = if (v < 0.03f) 0f else v } }, Modifier.weight(1f).height(28.dp), valueRange = 0f..2f)
+        Slider(l.musicAmount, { v -> st.edit { l.musicAmount = if (v < 0.03f) 0f else v } }, Modifier.weight(1f).height(28.dp), valueRange = 0f..2f, colors = edSlider())
         Text(if (l.musicAmount == 0f) "off" else "%.2f".format(l.musicAmount), color = Color.White, fontSize = 11.sp, modifier = Modifier.width(40.dp))
     }
     if (l.musicAmount > 0f) {
@@ -328,11 +341,29 @@ private fun LayerPanel(st: EditorState, pk: EditorPickers) {
     }
     if (l.type != LayerType.GENERATOR && l.type != LayerType.ADJUST) Toggle("Blocks light rays", l.blocksLight) { v -> st.edit { l.blocksLight = v } }
 
-    EffectsEditor(st, l)
+    if (withEffects) EffectsEditor(st, l)
+}
+
+/** Align: put the selected layer at the centre or near an edge of the frame (at the playhead; keys if animated). */
+@Composable
+internal fun AlignSection(st: EditorState) {
+    val l = st.selected
+    if (l == null) { Sub("Select a layer to align it."); return }
+    val pr = st.project
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val f = st.shownFrame
+        EdButton("Center") { st.edit { l.p("x", pr.width / 2f).set(f, pr.width / 2f); l.p("y", pr.height / 2f).set(f, pr.height / 2f) } }
+        EdButton("Center H") { st.edit { l.p("x", pr.width / 2f).set(f, pr.width / 2f) } }
+        EdButton("Center V") { st.edit { l.p("y", pr.height / 2f).set(f, pr.height / 2f) } }
+        EdButton("Left") { st.edit { l.p("x").set(f, pr.width * 0.1f) } }
+        EdButton("Right") { st.edit { l.p("x").set(f, pr.width * 0.9f) } }
+        EdButton("Top") { st.edit { l.p("y").set(f, pr.height * 0.1f) } }
+        EdButton("Bottom") { st.edit { l.p("y").set(f, pr.height * 0.9f) } }
+    }
 }
 
 @Composable
-private fun TypeSettings(st: EditorState, l: Layer, pk: EditorPickers) {
+internal fun TypeSettings(st: EditorState, l: Layer, pk: EditorPickers) {
     val pr = st.project
     when (l.type) {
         LayerType.SHAPE -> {
@@ -353,7 +384,7 @@ private fun TypeSettings(st: EditorState, l: Layer, pk: EditorPickers) {
             val ctx = LocalContext.current
             Chips(listOf("sans-serif-black" to "Black", "sans-serif" to "Sans", "sans-serif-light" to "Light", "sans-serif-condensed" to "Condensed", "serif" to "Serif", "monospace" to "Mono") +
                 ProjectStore.fonts(ctx).map { it.absolutePath to it.nameWithoutExtension.takeLast(10) }, l.s("font", "sans-serif-black")) { v -> st.edit { l.str["font"] = v } }
-            SmallButton("Import font (.ttf/.otf)") { pk.font() }
+            EdButton("Import font (.ttf/.otf)") { pk.font() }
             PropRow(st, l, "size", "Size", 120f, 8f, 400f, 1f)
             PropRow(st, l, "tracking", "Spacing", 0.05f, -0.1f, 1f, 0.01f)
             PropRow(st, l, "glow", "Glow", 0f, 0f, 80f, 1f)
@@ -382,7 +413,7 @@ private fun TypeSettings(st: EditorState, l: Layer, pk: EditorPickers) {
             PropRow(st, l, "w", "Width", 800f, 10f, pr.width * 2f, 1f)
             PropRow(st, l, "h", "Height", 450f, 10f, pr.height * 2f, 1f)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallButton("Fill frame") { st.edit { val f = st.shownFrame; l.p("w").set(f, pr.width.toFloat()); l.p("h").set(f, pr.height.toFloat()); l.p("x").set(f, pr.width / 2f); l.p("y").set(f, pr.height / 2f) } }
+                EdButton("Fill frame") { st.edit { val f = st.shownFrame; l.p("w").set(f, pr.width.toFloat()); l.p("h").set(f, pr.height.toFloat()); l.p("x").set(f, pr.width / 2f); l.p("y").set(f, pr.height / 2f) } }
             }
             if (l.type == LayerType.VIDEO) {
                 PropRow(st, l, "speed", "Speed", 1f, 0f, 4f, 0.05f)
@@ -400,11 +431,11 @@ private fun TypeSettings(st: EditorState, l: Layer, pk: EditorPickers) {
             Toggle("Draw on stage (S Pen or finger)", st.drawMode) { v -> st.drawMode = v }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Brush", color = ED_SUB, fontSize = 11.sp, modifier = Modifier.width(70.dp))
-                Slider(st.brushWidth, { st.brushWidth = it }, Modifier.weight(1f).height(28.dp), valueRange = 1f..60f)
+                Slider(st.brushWidth, { st.brushWidth = it }, Modifier.weight(1f).height(28.dp), valueRange = 1f..60f, colors = edSlider())
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallButton("Undo stroke") { st.edit { l.str["strokes"] = l.s("strokes").trim().substringBeforeLast('\n', "") } }
-                SmallButton("Clear", danger = true) { st.edit { l.str["strokes"] = "" } }
+                EdButton("Undo stroke") { st.edit { l.str["strokes"] = l.s("strokes").trim().substringBeforeLast('\n', "") } }
+                EdButton("Clear", danger = true) { st.edit { l.str["strokes"] = "" } }
             }
             PropRow(st, l, "reveal", "Draw-on", 1f, 0f, 1f, 0.01f)
             PropRow(st, l, "width", "Line width ×", 1f, 0.1f, 5f, 0.05f)
@@ -447,12 +478,12 @@ private fun TypeSettings(st: EditorState, l: Layer, pk: EditorPickers) {
                         l.p("exposure", 1f).set(f, e); l.p("contrast", 1f).set(f, c); l.p("saturation", 1f).set(f, s)
                         l.p("liftR").set(f, lr); l.p("liftG").set(f, lg); l.p("liftB").set(f, lb); l.p("gainR", 1f).set(f, gr); l.p("gainG", 1f).set(f, gg); l.p("gainB", 1f).set(f, gb)
                     }
-                    SmallButton("Neutral") { preset(1f, 1f, 1f, 0f, 0f, 0f, 1f, 1f, 1f) }
-                    SmallButton("Teal-orange") { preset(1.02f, 1.1f, 1.1f, 0f, 0.03f, 0.06f, 1.08f, 1f, 0.9f) }
-                    SmallButton("Warm") { preset(1.06f, 1.08f, 1.1f, 0f, 0.02f, 0.05f, 1.08f, 1f, 0.9f) }
-                    SmallButton("Cool") { preset(1f, 1.05f, 0.95f, 0f, 0.02f, 0.08f, 0.95f, 1f, 1.08f) }
-                    SmallButton("Dreamy") { preset(1.04f, 0.92f, 0.85f, 0.03f, 0.01f, 0.06f, 1.02f, 0.98f, 1.04f) }
-                    SmallButton("B&W") { preset(1f, 1.15f, 0f, 0f, 0f, 0f, 1f, 1f, 1f) }
+                    EdButton("Neutral") { preset(1f, 1f, 1f, 0f, 0f, 0f, 1f, 1f, 1f) }
+                    EdButton("Teal-orange") { preset(1.02f, 1.1f, 1.1f, 0f, 0.03f, 0.06f, 1.08f, 1f, 0.9f) }
+                    EdButton("Warm") { preset(1.06f, 1.08f, 1.1f, 0f, 0.02f, 0.05f, 1.08f, 1f, 0.9f) }
+                    EdButton("Cool") { preset(1f, 1.05f, 0.95f, 0f, 0.02f, 0.08f, 0.95f, 1f, 1.08f) }
+                    EdButton("Dreamy") { preset(1.04f, 0.92f, 0.85f, 0.03f, 0.01f, 0.06f, 1.02f, 0.98f, 1.04f) }
+                    EdButton("B&W") { preset(1f, 1.15f, 0f, 0f, 0f, 0f, 1f, 1f, 1f) }
                 }
                 PropRow(st, l, "exposure", "Exposure", 1f, 0.3f, 2f, 0.01f)
                 PropRow(st, l, "contrast", "Contrast", 1f, 0.3f, 2f, 0.01f)
@@ -471,20 +502,20 @@ private fun TypeSettings(st: EditorState, l: Layer, pk: EditorPickers) {
 }
 
 @Composable
-private fun EffectsEditor(st: EditorState, l: Layer) {
+internal fun EffectsEditor(st: EditorState, l: Layer) {
     Header("Effects")
     val kinds = if (l.type == LayerType.ADJUST) Fx.adjustKinds else Fx.layerKinds
     l.effects.toList().forEachIndexed { i, e ->
         Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x10FFFFFF)).padding(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(Fx.label(e.kind), color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                SmallButton("Remove", danger = true) { st.edit { l.effects.removeAt(i) } }
+                EdButton("Remove", danger = true) { st.edit { l.effects.removeAt(i) } }
             }
             val f = st.shownFrame
             val (min, max) = when (e.kind) { Fx.BLUR -> 0f to 80f; Fx.RGB -> 0f to 40f; Fx.GRADE -> 0f to 2f; else -> 0f to 1f }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Amount", color = ED_SUB, fontSize = 11.sp, modifier = Modifier.width(60.dp))
-                Slider(e.amount.at(f.toDouble()).coerceIn(min, max), { v -> st.edit { e.amount.set(f, v) } }, Modifier.weight(1f).height(28.dp), valueRange = min..max)
+                Slider(e.amount.at(f.toDouble()).coerceIn(min, max), { v -> st.edit { e.amount.set(f, v) } }, Modifier.weight(1f).height(28.dp), valueRange = min..max, colors = edSlider())
                 Text(if (e.amount.keyAt(f) != null) "◆" else if (e.amount.animated) "◇" else "·", color = Color(0xFFFFEB3B),
                     modifier = Modifier.clickable { st.edit { e.amount.toggleKey(f, e.amount.at(f.toDouble())) } }.padding(4.dp))
             }
@@ -501,13 +532,11 @@ private fun EffectsEditor(st: EditorState, l: Layer) {
             if (e.kind == Fx.TINT || e.kind == Fx.FLASH) ColorRow("Color", e.color, st.palette) { c -> st.edit { l.effects[i] = LayerEffect(e.kind, e.amount, c) } }
         }
     }
-    Chips(kinds.map { it to "+ " + Fx.label(it) }, "") { k ->
-        st.edit { l.effects.add(LayerEffect(k, AnimProp(when (k) { Fx.BLUR -> 12f; Fx.RGB -> 8f; else -> 1f }), if (k == Fx.TINT) 0xFFE61E2D.toInt() else if (k == Fx.FLASH) -1 else 0)) }
-    }
+    Chips(kinds.map { it to "+ " + Fx.label(it) }, "") { k -> addEffect(st, l, k) }
 }
 
 @Composable
-private fun ProjectPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPickers) {
+internal fun ProjectPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPickers) {
     val pr = st.project
     Header("Project")
     TextBox(pr.name, "Project name") { v -> st.edit { it.name = v } }
@@ -531,29 +560,13 @@ private fun ProjectPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPic
         st.refreshBeats()
     }
     FrameStepper(st, "Length", pr.durationFrames) { pr.durationFrames = it.coerceAtLeast(pr.fps) }
-    Header("Song")
-    Sub(pr.songName ?: "No song yet")
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SmallButton("Choose song") { pk.song() }
-        if (pr.songUri != null) SmallButton("Song starts here") { st.edit { it.songStartSec = it.songStartSec + st.shownFrame / it.fps.toDouble() }; st.refreshBeats(); vm.editorSeek(0.0) }
-    }
-    if (pr.songUri != null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Song offset", color = ED_SUB, fontSize = 11.sp, modifier = Modifier.width(80.dp))
-            SmallButton("−1s") { st.edit { it.songStartSec = (it.songStartSec - 1).coerceAtLeast(0.0) }; st.refreshBeats() }
-            SmallButton("−1f") { st.edit { it.songStartSec = (it.songStartSec - 1.0 / it.fps).coerceAtLeast(0.0) }; st.refreshBeats() }
-            Text("%d:%05.2f".format((pr.songStartSec / 60).toInt(), pr.songStartSec % 60), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
-            SmallButton("+1f") { st.edit { it.songStartSec += 1.0 / it.fps }; st.refreshBeats() }
-            SmallButton("+1s") { st.edit { it.songStartSec += 1.0 }; st.refreshBeats() }
-        }
-        Sub(if (st.beatMap != null) "Beats and sections found (blue ticks = beats, orange = sections)." else "Analyzing the song… beats appear when it's done.")
-    }
+    SongSection(vm, st, pk)
     Header("Background")
     ColorRow("Color", pr.background, st.palette) { c -> st.edit { it.background = c or 0xFF000000.toInt() } }
     Header("Colors from an album cover")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SmallButton("Pick cover image") { pk.album() }
-        if (st.palette.isNotEmpty()) SmallButton("Recolor whole project") { st.edit { Templates.recolor(it, st.palette) } }
+        EdButton("Pick cover image") { pk.album() }
+        if (st.palette.isNotEmpty()) EdButton("Recolor whole project") { st.edit { Templates.recolor(it, st.palette) } }
     }
     if (st.palette.isNotEmpty()) Sub("Palette added at the start of every color row.")
     Header("Depth of field")
@@ -565,19 +578,43 @@ private fun ProjectPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPic
     Header("Templates")
     var tname by remember { mutableStateOf("") }
     TextBox(tname, "Save this project as a template named…") { tname = it }
-    SmallButton("Save template", enabled = tname.isNotBlank()) { ProjectStore.saveTemplate(vm.getApplication<android.app.Application>(), pr, tname); st.note("Template saved: $tname"); tname = "" }
+    EdButton("Save template", enabled = tname.isNotBlank()) { ProjectStore.saveTemplate(vm.getApplication<android.app.Application>(), pr, tname); st.note("Template saved: $tname"); tname = "" }
+}
+
+/** Song of the project: choose, set where it starts, nudge by frames; shows the beat analysis state. */
+@Composable
+internal fun SongSection(vm: VisualizerViewModel, st: EditorState, pk: EditorPickers) {
+    val pr = st.project
+    Header("Song")
+    Sub(pr.songName ?: "No song yet")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        EdButton("Choose song") { pk.song() }
+        if (pr.songUri != null) EdButton("Song starts here") { st.edit { it.songStartSec = it.songStartSec + st.shownFrame / it.fps.toDouble() }; st.refreshBeats(); vm.editorSeek(0.0) }
+    }
+    if (pr.songUri != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Song offset", color = ED_SUB, fontSize = 11.sp, modifier = Modifier.width(80.dp))
+            EdButton("−1s") { st.edit { it.songStartSec = (it.songStartSec - 1).coerceAtLeast(0.0) }; st.refreshBeats() }
+            EdButton("−1f") { st.edit { it.songStartSec = (it.songStartSec - 1.0 / it.fps).coerceAtLeast(0.0) }; st.refreshBeats() }
+            Text("%d:%05.2f".format((pr.songStartSec / 60).toInt(), pr.songStartSec % 60), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
+            EdButton("+1f") { st.edit { it.songStartSec += 1.0 / it.fps }; st.refreshBeats() }
+            EdButton("+1s") { st.edit { it.songStartSec += 1.0 }; st.refreshBeats() }
+        }
+        Sub(if (st.beatMap != null) "Beats and sections found (blue ticks = beats, orange = sections)." else "Analyzing the song… beats appear when it's done.")
+    }
+    st.beatMap?.let { Sub("%.1f BPM · %d beats in this video".format(it.bpm, st.beatFrames.size)) }
 }
 
 @Composable
-private fun LyricsPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPickers) {
+internal fun LyricsPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPickers) {
     val pr = st.project
     Header("Lyrics")
     Sub("1) Paste or type the lyrics (one line per line). 2) Press Start tap-sync, play, and tap TAP on each word as it's sung. Or import a .lrc file.")
     TextBox(pr.lyricsText, "Lyrics", 4) { v -> st.edit { it.lyricsText = v } }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SmallButton("Import .lrc") { pk.lrc() }
-        SmallButton("Start tap-sync from playhead") { st.edit { Lyrics.prepare(it) }; vm.lyricSync.start(st); if (!st.playing) vm.editorTogglePlay() }
-        SmallButton("Add lyrics layer") { st.addLayer(com.example.musicvisualizer.editor.LayerType.LYRICS, "Lyrics") { str["in"] = "fadeUp"; str["unit"] = "word"; str["box"] = "1"; p("size").value = 72f; p("y").value = pr.height * 0.8f; startFrame = 0 } }
+        EdButton("Import .lrc") { pk.lrc() }
+        EdButton("Start tap-sync from playhead") { st.edit { Lyrics.prepare(it) }; vm.lyricSync.start(st); if (!st.playing) vm.editorTogglePlay() }
+        EdButton("Add lyrics layer") { st.addLayer(com.example.musicvisualizer.editor.LayerType.LYRICS, "Lyrics") { str["in"] = "fadeUp"; str["unit"] = "word"; str["box"] = "1"; p("size").value = 72f; p("y").value = pr.height * 0.8f; startFrame = 0 } }
     }
     val sync = vm.lyricSync
     if (sync.active) {
@@ -586,8 +623,8 @@ private fun LyricsPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPick
             Text(if (next != null) "TAP: \"${next.second}\"" else "Done ✓", color = Color.White, fontSize = 24.sp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SmallButton("Back one word") { sync.back(st) }
-            SmallButton("Stop sync") { sync.stop() }
+            EdButton("Back one word") { sync.back(st) }
+            EdButton("Stop sync") { sync.stop() }
         }
     }
     Header("Synced words (${pr.lyricWords.size})")
@@ -597,15 +634,15 @@ private fun LyricsPanel(vm: VisualizerViewModel, st: EditorState, pk: EditorPick
             Text(st.timecode(w.frame), color = ED_SUB, fontSize = 10.sp, modifier = Modifier.width(62.dp))
             Text(w.text, color = if (st.shownFrame >= w.frame && (pr.lyricWords.getOrNull(i + 1)?.frame ?: Int.MAX_VALUE) > st.shownFrame) Color(0xFFFFEB3B) else Color.White,
                 fontSize = 12.sp, modifier = Modifier.weight(1f).clickable { vm.editorSeek(w.frame.toDouble()) })
-            SmallButton("−1") { st.edit { it.lyricWords[i] = w.copy(frame = (w.frame - 1).coerceAtLeast(0)) } }
-            SmallButton("+1") { st.edit { it.lyricWords[i] = w.copy(frame = w.frame + 1) } }
-            SmallButton("here") { st.edit { it.lyricWords[i] = w.copy(frame = st.shownFrame) } }
+            EdButton("−1") { st.edit { it.lyricWords[i] = w.copy(frame = (w.frame - 1).coerceAtLeast(0)) } }
+            EdButton("+1") { st.edit { it.lyricWords[i] = w.copy(frame = w.frame + 1) } }
+            EdButton("here") { st.edit { it.lyricWords[i] = w.copy(frame = st.shownFrame) } }
         }
     }
 }
 
 @Composable
-private fun ExportPanel(vm: VisualizerViewModel, st: EditorState) {
+internal fun ExportPanel(vm: VisualizerViewModel, st: EditorState) {
     val pr = st.project
     Header("Export")
     var mp4 by remember { mutableStateOf(true) }
@@ -618,13 +655,13 @@ private fun ExportPanel(vm: VisualizerViewModel, st: EditorState) {
     Chips(listOf("0" to "Off", "3" to "Light", "5" to "Medium", "8" to "Strong"), blur.toString()) { blur = it.toInt() }
     Sub("${pr.width}×${pr.height}, ${pr.fps} fps, ${st.timecode(pr.durationFrames)} long.")
     val p = st.exportProgress
-    SmallButton(if (p != null) "Exporting ${(p * 100).roundToInt()}%" else "Export now", enabled = p == null) {
+    EdButton(if (p != null) "Exporting ${(p * 100).roundToInt()}%" else "Export now", enabled = p == null) {
         vm.editorExport(ProjectExport.Options(mp4 = mp4, withAudio = audio, motionBlur = blur, transparent = transparent))
     }
 }
 
 @Composable
-private fun ProjectsPanel(st: EditorState) {
+internal fun ProjectsPanel(st: EditorState) {
     val ctx = LocalContext.current
     var refresh by remember { mutableStateOf(0) }
     refresh
@@ -641,20 +678,20 @@ private fun ProjectsPanel(st: EditorState) {
     Sub("Start from")
     val userTemplates = ProjectStore.listTemplates(ctx)
     Chips(Templates.builtIn.map { it to it } + userTemplates.map { it.absolutePath to "★ " + it.nameWithoutExtension }, template) { template = it }
-    SmallButton("Create") {
+    EdButton("Create") {
         val (w, h) = aspect.split('x').map { it.toInt() }
         val n = ProjectStore.uniqueName(ctx, name.ifBlank { "Untitled" })
         val p = if (template.startsWith("/")) (ProjectStore.load(java.io.File(template))?.also { it.name = n } ?: Templates.build("Empty", n, w, h, fps, secs))
                 else Templates.build(template, n, w, h, fps, secs)
-        st.open(p); st.edit { }; st.saveNow(); st.panel = "layer"
+        st.open(p); st.edit { }; st.saveNow(); st.dialog = null
     }
     Header("Open")
     ProjectStore.list(ctx).forEach { f ->
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(f.nameWithoutExtension, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            SmallButton("Open") { ProjectStore.load(f)?.let { st.open(it); st.panel = "layer" } }
-            SmallButton("Copy") { ProjectStore.load(f)?.let { p -> p.name = ProjectStore.uniqueName(ctx, p.name + " copy"); ProjectStore.save(ctx, p); refresh++ } }
-            SmallButton("Delete", danger = true) { f.delete(); refresh++ }
+            EdButton("Open") { ProjectStore.load(f)?.let { st.open(it); st.dialog = null } }
+            EdButton("Copy") { ProjectStore.load(f)?.let { p -> p.name = ProjectStore.uniqueName(ctx, p.name + " copy"); ProjectStore.save(ctx, p); refresh++ } }
+            EdButton("Delete", danger = true) { f.delete(); refresh++ }
         }
     }
 }

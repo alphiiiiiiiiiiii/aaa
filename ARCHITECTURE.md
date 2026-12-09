@@ -121,11 +121,21 @@ EditorState.renderPreview()  /  ProjectExport.run()
 - `VisualizerViewModel` (editor section): connects the editor to the shared song player and analysis:
   `openEditor/closeEditor`, `editorTick` (loads the project's song, keeps picture locked to the song),
   `editorSeek`, `editorTogglePlay`, `editorSetSong`, `editorExport`, `lyricSync`.
-- `EditorScreen.kt`: top bar (projects, undo/redo, frame step ±1, timecode mm:ss:ff), stage (drag/rotate/scale with
-  snap guides and 15° rotation snap, S Pen drawing, safe areas), timeline (zoom, frame ruler, beats, sections,
-  markers, layer rows with eye/lock/solo, drag/trim, keyframe diamonds).
-- `EditorPanels.kt`: side panels Add, Layer (properties with keyframe buttons and easing, music reaction, effects,
-  align, parenting), Lyrics, Project (aspect 16:9/9:16/1:1, fps, length, song, palette, templates), Export, Projects.
+- `EditorScreen.kt`: the docked "studio" layout (user's reference, 2026-12-09):
+  menu bar (File, Edit, Composition, Layer, Effect, Animation, View, Window, Help) + tool bar (select, hand, zoom,
+  text, shape, pen, Snapping, undo/redo, Export); **left** Project bin (compositions = saved projects, Media, Fonts,
+  song; tap media to add it) / Effect Controls; **centre** Composition viewer (tool-dependent gestures, zoom/pan,
+  quality, safe areas, render time); **right** Preview transport, Properties (`LayerPanel`), and collapsible Align,
+  Audio (`SongSection`), Effects & Presets (`AddPanel`), Lyrics; **bottom** Timeline (timecode, search, ruler in
+  seconds:frames with beats/sections/markers, layer rows with eye/solo/lock/label/#/twirl/fx/♪/Parent, twirl-down
+  property rows with stopwatch, ◂◆▸ key navigation, drag-to-change values and draggable keyframes) and Render Queue
+  tab (`ExportPanel`). Dialogs: New/open project (`ProjectsPanel`), Composition settings (`ProjectPanel`).
+- `EditorUi.kt`: the editor's look and shared widgets: colours (ED_*), `EdButton`, `PanelBar`/`PanelTab`,
+  `SectionBar`, `MenuTitle`/`MenuEntry`, `DropChoice`, `ScrubValue` (drag a blue number, tap to type),
+  `EditorDialog`, `Glyph`/`GlyphButton` (drawn icons).
+- `EditorPanels.kt`: panel contents reused by the layout: `LayerPanel`, `AnimRow`/`PropRow`, `EffectsEditor`,
+  `AlignSection`, `SongSection`, `AddPanel`, `LyricsPanel`, `ExportPanel`, `ProjectsPanel`, `ProjectPanel`.
+  `LayerPresets` = every "new layer" command (menus, tools, panel); `addImageLayer`/`addVideoLayer`/`addEffect`.
 
 ## 5. Build order (what was built when)
 
@@ -145,6 +155,7 @@ EditorState.renderPreview()  /  ProjectExport.run()
 14. **Editor** (this step): project model with frame keyframes → renderer + effects pass → text/lyrics, media,
     drawings, generators, cut lists → beat map, lyric sync → templates, palette → MP4 with song audio and PNG export
     → editor screen, timeline and panels → wired into the view model → depth of field and text on a path.
+15. **Studio layout** for the editor (menu bar, tools, Project / viewer / Properties / Timeline panels).
 
 ## 6. Where to add things (reuse first)
 
