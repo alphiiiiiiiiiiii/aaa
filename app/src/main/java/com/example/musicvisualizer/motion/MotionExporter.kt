@@ -2,6 +2,9 @@ package com.example.musicvisualizer.motion
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -12,11 +15,42 @@ import com.example.musicvisualizer.SongAnalysis
 
 /**
  * Export engine > MP4: renders a [MotionScene] frame by frame (time-based, so it never drops or stutters,
- * however heavy the frame) and encodes H.264 straight from a hardware Canvas into Movies/MusicVisualizer.
- * Video only for now: the song can be laid under it in the video editor (same start point = in sync).
+ * however heavy the frame) into an off-screen Bitmap, converts it to YUV and feeds the H.264 encoder directly.
+ * Everything runs on one background thread with a plain software Canvas: no GPU surface is shared with the
+ * on-screen preview (that sharing was the likely cause of the first export crash). Saves to Movies/MusicVisualizer.
+ * Video only for now: lay the song under it in the video editor (same start point = in sync).
+ * [renderFrames] is the shared "render each frame to a Bitmap" step, so a PNG-sequence export can reuse it later.
  */
 object MotionExporter {
     class Options(val width: Int = 1920, val height: Int = 1080, val fps: Int = 30, val bitrate: Int = 20_000_000)
+
+    /** Export engine > Render frames: draws every frame of [scene] into one reused Bitmap and hands it to [onFrame]. */
+    fun renderFrames(scene: MotionScene, analysis: SongAnalysis?, songStartSec: Double, opt: Options,
+                     onFrame: (index: Int, timeUs: Long, frame: Bitmap) -> Unit) {
+        val bmp = Bitmap.createBitmap(opt.width, opt.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val audio = MotionAudio()
+        val feed = MotionAudio.Offline(analysis, songStartSec)
+        val frames = (scene.durationSec * opt.fps).toInt()
+        val dt = 1f / opt.fps
+        scene.reset()
+        try {
+            for (f in 0 until frames) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException("Export cancelled")
+                val t = f / opt.fps.toDouble()
+                feed.fill(audio, t, dt)
+                scene.step(t, dt, audio)
+                canvas.drawColor(Color.BLACK)
+                canvas.save()
+                Stage.fit(canvas, opt.width, opt.height)
+                scene.draw(canvas, t, audio, null)
+                canvas.restore()
+                onFrame(f, f * 1_000_000L / opt.fps, bmp)
+            }
+        } finally {
+            bmp.recycle()
+        }
+    }
 
     /**
      * Blocking; call from a background thread. [onProgress] gets 0..1. Returns the saved file's Uri.
@@ -42,87 +76,118 @@ object MotionExporter {
             ?: throw IllegalStateException("Couldn't create the video file")
 
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, opt.width, opt.height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             setInteger(MediaFormat.KEY_BIT_RATE, opt.bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, opt.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
         var ok = false
+        val pfd = resolver.openFileDescriptor(uri, "rw") ?: throw IllegalStateException("Couldn't open the video file")
         try {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val surface = codec.createInputSurface()
             codec.start()
-            resolver.openFileDescriptor(uri, "rw")!!.use { pfd ->
-                val muxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                val info = MediaCodec.BufferInfo()
-                var track = -1
-                var written = 0L
-                var posted = 0L
-                fun drain(end: Boolean) {
-                    var waits = 0
-                    while (true) {
-                        val idx = codec.dequeueOutputBuffer(info, 10_000L)
-                        when {
-                            // Keep the encoder at most a few frames behind, so the input surface never blocks for good.
-                            idx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (++waits > 300 || (!end && posted - written <= 3)) return
-                            idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { track = muxer.addTrack(codec.outputFormat); muxer.start() }
-                            idx >= 0 -> {
-                                val buf = codec.getOutputBuffer(idx)!!
-                                val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
-                                if (!isConfig && info.size > 0 && track >= 0) {
-                                    // Our own clock: frame n is at n / fps, whatever the wall time was.
-                                    info.presentationTimeUs = written * 1_000_000L / opt.fps
-                                    written++
-                                    muxer.writeSampleData(track, buf, info)
-                                }
-                                codec.releaseOutputBuffer(idx, false)
-                                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
-                            }
+            val mx = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = mx
+            val info = MediaCodec.BufferInfo()
+            var track = -1
+            var sawEos = false
+
+            fun drain(timeoutUs: Long) {
+                while (!sawEos) {
+                    val idx = codec.dequeueOutputBuffer(info, timeoutUs)
+                    when {
+                        idx == MediaCodec.INFO_TRY_AGAIN_LATER -> return
+                        idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            track = mx.addTrack(codec.outputFormat); mx.start(); muxerStarted = true
+                        }
+                        idx >= 0 -> {
+                            val buf = codec.getOutputBuffer(idx)
+                            val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                            if (buf != null && !isConfig && info.size > 0 && muxerStarted) mx.writeSampleData(track, buf, info)
+                            codec.releaseOutputBuffer(idx, false)
+                            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) sawEos = true
                         }
                     }
                 }
-
-                val audio = MotionAudio()
-                val feed = MotionAudio.Offline(analysis, songStartSec)
-                val frames = (scene.durationSec * opt.fps).toInt()
-                val dt = 1f / opt.fps
-                scene.reset()
-                for (f in 0 until frames) {
-                    val t = f / opt.fps.toDouble()
-                    feed.fill(audio, t, dt)
-                    scene.step(t, dt, audio)
-                    val canvas = surface.lockHardwareCanvas()
-                    try {
-                        canvas.drawColor(android.graphics.Color.BLACK)
-                        canvas.save()
-                        Stage.fit(canvas, opt.width, opt.height)
-                        scene.draw(canvas, t, audio, null)
-                        canvas.restore()
-                    } finally {
-                        surface.unlockCanvasAndPost(canvas)
-                    }
-                    posted++
-                    drain(false)
-                    onProgress((f + 1f) / frames)
-                }
-                codec.signalEndOfInputStream()
-                drain(true)
-                muxer.stop()
-                muxer.release()
             }
-            surface.release()
-            ok = true
+
+            val w = opt.width; val h = opt.height
+            val argb = IntArray(w * h)
+            val frames = (scene.durationSec * opt.fps).toInt()
+            renderFrames(scene, analysis, songStartSec, opt) { f, timeUs, bmp ->
+                bmp.getPixels(argb, 0, w, 0, 0, w, h)
+                var inIdx: Int
+                do { inIdx = codec.dequeueInputBuffer(10_000L); if (inIdx < 0) drain(0L) } while (inIdx < 0)
+                val image = codec.getInputImage(inIdx) ?: throw IllegalStateException("Encoder gave no input image")
+                Yuv.fill(argb, w, h, image)
+                codec.queueInputBuffer(inIdx, 0, w * h * 3 / 2, timeUs, 0)
+                drain(0L)
+                onProgress((f + 1f) / frames)
+            }
+            var inIdx: Int
+            do { inIdx = codec.dequeueInputBuffer(10_000L); if (inIdx < 0) drain(0L) } while (inIdx < 0)
+            codec.queueInputBuffer(inIdx, 0, 0, frames * 1_000_000L / opt.fps, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            var waits = 0
+            while (!sawEos && waits++ < 500) drain(10_000L)
+            ok = muxerStarted
         } finally {
             try { codec.stop() } catch (_: Exception) {}
-            codec.release()
+            try { codec.release() } catch (_: Exception) {}
+            // A started muxer must be stopped, or it can crash the app later when it is garbage-collected.
+            try { if (muxerStarted) muxer?.stop() } catch (_: Exception) { ok = false }
+            try { muxer?.release() } catch (_: Exception) {}
+            try { pfd.close() } catch (_: Exception) {}
             if (ok) {
                 values.clear(); values.put(MediaStore.Video.Media.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
             } else {
-                resolver.delete(uri, null, null)
+                try { resolver.delete(uri, null, null) } catch (_: Exception) {}
             }
         }
+        if (!ok) throw IllegalStateException("The encoder produced no video")
         return uri
+    }
+}
+
+/** RGB to YUV 4:2:0 (BT.601, video range) into a MediaCodec input Image, whatever its plane layout. */
+object Yuv {
+    fun fill(argb: IntArray, w: Int, h: Int, image: android.media.Image) {
+        val planes = image.planes
+        val yBuf = planes[0].buffer; val yRow = planes[0].rowStride; val yPix = planes[0].pixelStride
+        val uBuf = planes[1].buffer; val uRow = planes[1].rowStride; val uPix = planes[1].pixelStride
+        val vBuf = planes[2].buffer; val vRow = planes[2].rowStride; val vPix = planes[2].pixelStride
+        val row = ByteArray(w)
+        for (y in 0 until h) {
+            val o = y * w
+            if (yPix == 1) {
+                for (x in 0 until w) {
+                    val c = argb[o + x]
+                    val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+                    row[x] = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte()
+                }
+                yBuf.position(y * yRow); yBuf.put(row, 0, w)
+            } else {
+                for (x in 0 until w) {
+                    val c = argb[o + x]
+                    val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+                    yBuf.put(y * yRow + x * yPix, (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte())
+                }
+            }
+            if (y % 2 == 0) {
+                val cy = y / 2
+                var x = 0
+                while (x < w) {
+                    val c = argb[o + x]
+                    val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+                    val cx = x / 2
+                    uBuf.put(cy * uRow + cx * uPix, (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).toByte())
+                    vBuf.put(cy * vRow + cx * vPix, (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).toByte())
+                    x += 2
+                }
+            }
+        }
     }
 }

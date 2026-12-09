@@ -16,10 +16,12 @@ enum class ParticleShape { DOT, SPARKLE, DROP, BITMAP }
 
 /** Particle engine > Draw one particle. Shared by emitters and bursts. */
 object ParticleDraw {
-    private val path = Path()
-    private val rect = RectF()
+    // Per-thread scratch objects: preview and export may draw particles at the same time.
+    private val paths = ThreadLocal.withInitial { Path() }
+    private val rects = ThreadLocal.withInitial { RectF() }
 
     fun draw(c: Canvas, p: Paint, shape: ParticleShape, x: Float, y: Float, size: Float, rot: Float, bmp: Bitmap? = null) {
+        val path = paths.get()!!; val rect = rects.get()!!
         when (shape) {
             ParticleShape.DOT -> c.drawCircle(x, y, size, p)
             ParticleShape.SPARKLE -> {

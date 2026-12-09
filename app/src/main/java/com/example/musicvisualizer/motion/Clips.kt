@@ -31,17 +31,19 @@ object Puff {
             Canvas(b).drawCircle(64f, 64f, 64f, g)
         }
     }
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val tints = HashMap<Int, PorterDuffColorFilter>()
-    private val rect = RectF()
+    // Per-thread paint and rect: the preview (UI thread) and an export (background thread) can draw at the same time.
+    private val paints = ThreadLocal.withInitial { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    private val rects = ThreadLocal.withInitial { RectF() }
+    private val tints = java.util.concurrent.ConcurrentHashMap<Int, PorterDuffColorFilter>()
     /** Paints puffs solid black: used for light-ray blockers. */
     val black = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         colorFilter = PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN)
     }
 
     fun draw(c: Canvas, x: Float, y: Float, r: Float, color: Int, override: Paint? = null) {
+        val rect = rects.get()!!
         rect.set(x - r, y - r, x + r, y + r)
-        val p = override ?: paint.also {
+        val p = override ?: paints.get()!!.also {
             val opaque = color or 0xFF000000.toInt()
             it.colorFilter = tints.getOrPut(opaque) { PorterDuffColorFilter(opaque, PorterDuff.Mode.MULTIPLY) }
             it.alpha = Color.alpha(color)

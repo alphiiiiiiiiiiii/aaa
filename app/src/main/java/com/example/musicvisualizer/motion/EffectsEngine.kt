@@ -23,7 +23,7 @@ import kotlin.math.min
 
 /** Effects engine > Glow: draws [block] twice, once blurred (the halo) and once sharp on top. */
 object Glow {
-    private val cache = HashMap<Int, BlurMaskFilter>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<Int, BlurMaskFilter>()
 
     fun filter(radius: Float): BlurMaskFilter? {
         if (radius < 0.5f) return null

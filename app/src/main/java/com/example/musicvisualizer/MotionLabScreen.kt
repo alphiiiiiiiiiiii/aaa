@@ -148,6 +148,7 @@ fun MotionLabScreen(vm: VisualizerViewModel) {
                 }
                 Timeline(vm)
                 lab.exportNote?.let { Text(it, color = SUB, fontSize = 11.sp) }
+                CrashNote()
             }
         }
     }
@@ -220,6 +221,19 @@ private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
     ) { Text(label, color = Color.White, fontSize = 10.sp) }
 }
 
+/** Shows the last crash (if the app crashed before), so it can be reported; "Clear" hides it. */
+@Composable
+private fun CrashNote() {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf(com.example.musicvisualizer.motion.CrashLog.read(context)) }
+    val t = text ?: return
+    Column(Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x33FF5252)).padding(6.dp)) {
+        Text("The app crashed last time. Screenshot this and send it to Claude:", color = Color.White, fontSize = 11.sp)
+        Text(t, color = Color(0xFFFFCDD2), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+        SmallButton("Clear") { com.example.musicvisualizer.motion.CrashLog.clear(context); text = null }
+    }
+}
+
 private fun musicNote(vm: VisualizerViewModel): String {
     val lab = vm.lab
     val want = lab.scene.songStartSec
@@ -251,7 +265,8 @@ private fun startExport(vm: VisualizerViewModel, context: android.content.Contex
     val lab = vm.lab
     if (lab.exportProgress != null) return
     lab.exportProgress = 0f
-    lab.exportNote = "Rendering 1920×1080, 30 fps… it renders faster if you pause the preview."
+    if (lab.playing) vm.labTogglePlay() // pause the preview (and song) so the export gets the whole CPU
+    lab.exportNote = "Rendering 1920×1080, 30 fps… the preview is paused while it renders."
     val main = Handler(Looper.getMainLooper())
     val scene = Scenes.all[lab.sceneIndex].build().also { it.copyVisibility(lab.scene) }
     val analysis = if (vm.fileName != null && !vm.capturing) vm.songAnalysis else null
