@@ -175,6 +175,8 @@ The user will keep refining the app, so keep every change small and in its obvio
 - **Moving a whole object:** use `Placement.offset` (Settings.kt); add the new object type there once.
 - **Panel state that must survive hiding the panel:** `PanelMemory.int/flag(key, default)`, not rememberSaveable.
 - **Hand-placed positions:** list position keys in `Registry.handPlaced` so the panel shows no slider for them.
+- **The panel's look** (colours, shapes, text sizes, and the basic controls SmallButton, TabChips, ThinSlider,
+  MiniSwitch, CheckMark, Chevron, EyeToggle, SectionCaption) lives in `PanelStyle.kt`. Restyle there, not in cards.
 - **Never** rename an existing key without migrating it: saved scenes use the keys (unknown keys are dropped on load).
 - Type-check in the sandbox (see project memory) before delivering; the user's GitHub Actions build is the real test.
 

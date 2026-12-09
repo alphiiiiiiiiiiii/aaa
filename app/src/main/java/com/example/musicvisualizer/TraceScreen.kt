@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -62,42 +63,54 @@ fun TraceEditor(vm: VisualizerViewModel, t: TraceSession) {
     var strokeVersion by remember { mutableStateOf(0) }
     val density = LocalDensity.current
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF0E0E12))) {
+    Column(Modifier.fillMaxSize().background(PanelStyle.PanelBg)) {
         t.version.intValue // the buttons below depend on the mask and undo steps
         Row(
             Modifier
                 .fillMaxWidth()
+                .background(PanelStyle.Card)
                 .horizontalScroll(rememberScrollState())
-                .padding(6.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            SmallButton("Cancel", danger = true) { vm.traceCancel() }
+            ToolDivider()
             SmallButton("Trace", selected = tool == 0) { tool = 0 }
             SmallButton("Add", selected = tool == 1) { tool = 1 }
             SmallButton("Remove", selected = tool == 2) { tool = 2 }
+            ToolDivider()
             SmallButton("Snap again", enabled = !vm.traceBusy && t.traceX != null) { vm.traceSnap(null, null) }
             SmallButton("Undo", enabled = t.canUndo && !vm.traceBusy) { vm.traceUndo() }
+            SmallButton("Fit") { zoom = 1f; panX = 0f; panY = 0f }
+            ToolDivider()
             SmallButton("AI snap", selected = vm.traceAi) { vm.traceAi = !vm.traceAi }
             SmallButton("Pen only", selected = penOnly) { penOnly = !penOnly }
-            SmallButton("Fit") { zoom = 1f; panX = 0f; panY = 0f }
-            SmallButton("Cancel", danger = true) { vm.traceCancel() }
-            SmallButton("Add as object", enabled = !vm.traceBusy && t.mask != null) { vm.traceFinish() }
+            ToolDivider()
+            SmallButton("Add as object", enabled = !vm.traceBusy && t.mask != null, selected = t.mask != null) { vm.traceFinish() }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Brush", color = Color.White, fontSize = 10.sp, modifier = Modifier.width(40.dp))
-            ThinSlider(value = brushDp, onValueChange = { brushDp = it }, valueRange = 3f..80f, modifier = Modifier.width(200.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(PanelStyle.Card)
+                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Brush", color = PanelStyle.Subtle, fontSize = PanelStyle.Small, modifier = Modifier.width(40.dp))
+            ThinSlider(value = brushDp, onValueChange = { brushDp = it }, valueRange = 3f..80f, modifier = Modifier.width(180.dp))
             if (!vm.traceAi) {
-                Text("Tolerance", color = Color.White, fontSize = 10.sp, modifier = Modifier.padding(start = 8.dp).width(56.dp))
+                Text("Tolerance", color = PanelStyle.Subtle, fontSize = PanelStyle.Small, modifier = Modifier.padding(start = 12.dp).width(58.dp))
                 ThinSlider(
                     value = vm.traceTolerance, onValueChange = { vm.traceTolerance = it }, valueRange = 0f..100f,
-                    modifier = Modifier.width(160.dp)
+                    modifier = Modifier.width(150.dp)
                 )
             }
             Text(
-                vm.traceNote, color = Color(0xFFB8B8C0), fontSize = 10.sp, maxLines = 2,
-                modifier = Modifier.padding(start = 8.dp)
+                vm.traceNote, color = PanelStyle.Subtle, fontSize = PanelStyle.Small, maxLines = 2,
+                modifier = Modifier.padding(start = 12.dp)
             )
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(PanelStyle.Hairline))
 
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
             val viewW = constraints.maxWidth.toFloat()
@@ -199,4 +212,16 @@ fun TraceEditor(vm: VisualizerViewModel, t: TraceSession) {
             }
         }
     }
+}
+
+/** A thin vertical line between groups of tool buttons. */
+@Composable
+private fun ToolDivider() {
+    Box(
+        Modifier
+            .padding(horizontal = 4.dp)
+            .width(1.dp)
+            .height(14.dp)
+            .background(PanelStyle.ControlBorder)
+    )
 }

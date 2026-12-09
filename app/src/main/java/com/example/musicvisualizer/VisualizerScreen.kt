@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -178,7 +179,8 @@ fun VisualizerScreen(vm: VisualizerViewModel) {
                     .padding(8.dp)
                     .imePadding()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF0E0E12).copy(alpha = vm.scene.panelOpacity))
+                    .background(PanelStyle.PanelBg.copy(alpha = vm.scene.panelOpacity))
+                    .border(1.dp, PanelStyle.Hairline, RoundedCornerShape(16.dp))
                     .pointerInput(Unit) { detectTapGestures(onTap = { }) }
                     .verticalScroll(rememberScrollState())
                     .padding(10.dp)
@@ -196,18 +198,20 @@ fun VisualizerScreen(vm: VisualizerViewModel) {
                 Modifier
                     .align(Alignment.TopCenter)
                     .padding(8.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xE61A1A22))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .clip(PanelStyle.Pill)
+                    .background(PanelStyle.Raised.copy(alpha = 0.94f))
+                    .border(1.dp, PanelStyle.ControlBorder, PanelStyle.Pill)
+                    .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val what = vm.scene.selectedGroup?.name ?: vm.scene.selected?.name
                 Text(
-                    "Editing: drag to move, tap to select" + (vm.scene.selected?.let { " · ${it.name}" } ?: ""),
-                    color = Color.White, fontSize = 13.sp
+                    "Editing" + (what?.let { " · $it" } ?: "") + "   drag to move, tap to select",
+                    color = PanelStyle.Text, fontSize = PanelStyle.Small
                 )
-                Button(onClick = { showControls = !showControls }) { Text(if (showControls) "Hide panel" else "Panel") }
-                Button(onClick = { vm.stopEditMode(); showControls = true }) { Text("Done") }
+                SmallButton(if (showControls) "Hide panel" else "Panel") { showControls = !showControls }
+                SmallButton("Done", selected = true) { vm.stopEditMode(); showControls = true }
             }
         }
     }

@@ -34,11 +34,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,8 +67,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private val LABEL = Color.White
-private val SUBTLE = Color(0xFFB8B8C0)
+private val LABEL = PanelStyle.Text
+private val SUBTLE = PanelStyle.Subtle
 
 /** Each settings category gets its own colour so it is easy to see where one ends and the next begins. */
 private val ACCENTS = listOf(
@@ -131,14 +128,14 @@ fun PanelBody(
                 Registry.levels.forEach { ParamControl(it, scene.background, vm, onPickImage, compact = true) }
                 Text(
                     "Contrast changes Bass, Mid, High and Loudness for every object. Watch the meters while adjusting.",
-                    color = SUBTLE, fontSize = 11.sp
+                    color = SUBTLE, fontSize = PanelStyle.Small
                 )
             }
             else -> {
                 CompactNum(Param.Num("panel.opacity", "Panel opacity", 0.3f, 1f, 0.85f, "", 2), scene.panelOpacity) {
                     vm.setPanelOpacity(it)
                 }
-                Text("Tap the picture behind the panel to hide or show it.", color = SUBTLE, fontSize = 11.sp)
+                Text("Tap the picture behind the panel to hide or show it.", color = SUBTLE, fontSize = PanelStyle.Small)
             }
         }
     }
@@ -183,12 +180,7 @@ private fun ObjectTabsCard(
             titles.forEach { title ->
                 val section = sections.firstOrNull { it.title == title } ?: return@forEach
                 if (!section.isShown(s)) return@forEach
-                if (!first || titles.size > 1) {
-                    Text(
-                        title, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = if (first) 0.dp else 8.dp, bottom = 2.dp)
-                    )
-                }
+                if (!first || titles.size > 1) SectionCaption(title, first)
                 first = false
                 section.params.forEach { ParamControl(it, s, vm, onPickImage, compact = true) }
             }
@@ -196,7 +188,10 @@ private fun ObjectTabsCard(
     }
 }
 
-/** A collapsible card with a coloured header and a softly tinted body. */
+/**
+ * A collapsible card: dark surface, a thin border, and a short bar in the card's [accent] colour so each
+ * category is still easy to tell apart.
+ */
 @Composable
 private fun AccentCard(
     accent: Color, title: String, id: String, startOpen: Boolean,
@@ -206,26 +201,33 @@ private fun AccentCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(accent.copy(alpha = 0.16f))
+            .padding(vertical = 4.dp)
+            .clip(PanelStyle.CardShape)
+            .background(PanelStyle.Card)
+            .border(1.dp, PanelStyle.Hairline, PanelStyle.CardShape)
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(accent.copy(alpha = 0.60f))
                 .clickable { open = !open }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                title, color = LABEL, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                modifier = Modifier.weight(1f)
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 13.dp)
+                    .background(accent, PanelStyle.Pill)
             )
-            Text(if (open) "−" else "+", color = LABEL, fontSize = 18.sp)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                title, color = LABEL, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 0.2.sp,
+                maxLines = 1, modifier = Modifier.weight(1f)
+            )
+            Chevron(open)
         }
         if (open) {
-            Column(Modifier.padding(12.dp), content = content)
+            Box(Modifier.fillMaxWidth().height(1.dp).background(PanelStyle.Hairline))
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp), content = content)
         }
     }
 }
@@ -262,7 +264,7 @@ private fun SeekBlock(vm: VisualizerViewModel) {
         vm.analysisReady -> "Song analyzed: visuals are exact and repeatable."
         else -> null
     }
-    if (note != null) Text(note, color = SUBTLE, fontSize = 11.sp)
+    if (note != null) Text(note, color = SUBTLE, fontSize = PanelStyle.Small)
 }
 
 @Composable
@@ -300,7 +302,7 @@ private fun SingleBar(
     val free = s.choice("bars.layout") == 1
     Text(
         "Changes here affect only the chosen bar; the other tabs apply to all bars.",
-        color = SUBTLE, fontSize = 11.sp
+        color = SUBTLE, fontSize = PanelStyle.Small
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
         SmallButton("◀", enabled = j > 0) { vm.selectBar(j - 1) }
@@ -382,7 +384,7 @@ private fun AppUiPanel(vm: VisualizerViewModel, sel: SceneObject, onPickImage: (
                 Text(
                     vm.splitNote ?: "Auto-split finds every icon, dot and word in the screenshot and makes each a " +
                         "reacting piece. Run it again after changing Detail or Join; it replaces the old pieces.",
-                    color = SUBTLE, fontSize = 11.sp
+                    color = SUBTLE, fontSize = PanelStyle.Small
                 )
             }
             1 -> sections[0].params.forEach { ParamControl(it, s, vm, onPickImage, compact = true) }
@@ -408,13 +410,13 @@ private fun ElementsEditor(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Add", color = SUBTLE, fontSize = 11.sp)
+        Text("Add", color = SUBTLE, fontSize = PanelStyle.Small)
         ADD_LABELS.forEachIndexed { kind, label -> SmallButton("+ $label") { vm.addElement(kind) } }
     }
     if (n == 0) {
         Text(
             "No elements yet. Add one above, or use Auto-split in the setup card's Screenshot tab.",
-            color = SUBTLE, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)
+            color = SUBTLE, fontSize = PanelStyle.Small, modifier = Modifier.padding(top = 4.dp)
         )
         return
     }
@@ -443,7 +445,7 @@ private fun ElementsEditor(
         "${i + 1} of $n · " + Registry.elementKinds.getOrElse(kind) { "?" } +
             (if (kind == 0) ": " + IconLib.names.getOrElse(s.choice(k("el.icon"))) { "?" } else "") +
             (if (kind == 5) " · in edit mode drag it to move the cut-out, drag its corners to resize" else ""),
-        color = LABEL, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)
+        color = LABEL, fontSize = PanelStyle.Body, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 4.dp)
     )
 
     var tab by PanelMemory.int("${sel.id}-eltab", 0)
@@ -562,60 +564,6 @@ private fun IconGrid(selected: Int, onPick: (Int) -> Unit) {
     }
 }
 
-/** A row of tabs; the chosen one is filled with [accent]. */
-@Composable
-internal fun TabChips(labels: List<String>, selected: Int, accent: Color, onSelect: (Int) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 4.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color(0x22FFFFFF))
-    ) {
-        labels.forEachIndexed { i, label ->
-            Box(
-                Modifier
-                    .weight(1f)
-                    .background(if (i == selected) accent.copy(alpha = 0.85f) else Color.Transparent)
-                    .clickable { onSelect(i) }
-                    .padding(vertical = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label, color = LABEL, fontSize = 9.sp, lineHeight = 11.sp,
-                    fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-/** A small rounded text button, so rows of actions fit without wrapping. */
-@Composable
-internal fun SmallButton(
-    label: String, enabled: Boolean = true, danger: Boolean = false, selected: Boolean = false, onClick: () -> Unit
-) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(
-                when {
-                    !enabled -> Color(0x14FFFFFF)
-                    selected -> Color(0xCC4DA3FF)
-                    danger -> Color(0x55FF5252)
-                    else -> Color(0x3390CAF9)
-                }
-            )
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            label, color = if (enabled) LABEL else Color(0xFF777780), fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-        )
-    }
-}
-
 /** The layer list: groups and objects (front-most on top) and the add buttons. Long-press a name for its actions. */
 @Composable
 private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit, onPickImage: (String) -> Unit) {
@@ -650,14 +598,15 @@ private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit, onPi
                 value = renameText,
                 onValueChange = { renameText = it },
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                cursorBrush = SolidColor(Color.White),
+                textStyle = TextStyle(color = LABEL, fontSize = 12.sp),
+                cursorBrush = SolidColor(PanelStyle.Accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { commit() }),
                 modifier = Modifier
                     .weight(1f)
-                    .background(Color(0x33FFFFFF), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .background(PanelStyle.Control, PanelStyle.FieldShape)
+                    .border(1.dp, PanelStyle.Accent, PanelStyle.FieldShape)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
             )
             Spacer(Modifier.width(6.dp))
             SmallButton("OK") { commit() }
@@ -667,7 +616,7 @@ private fun ObjectList(vm: VisualizerViewModel, onEditOnScreen: () -> Unit, onPi
     }
 
     if (pick != null) {
-        Text("Tick the objects that go into the new group.", color = SUBTLE, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        Text("Tick the objects that go into the new group.", color = SUBTLE, fontSize = PanelStyle.Small, modifier = Modifier.padding(top = 4.dp))
         ButtonRow {
             SmallButton("Make group (${pick.size})", enabled = pick.isNotEmpty()) { vm.makeGroup() }
             SmallButton("Cancel") { vm.cancelGroupPick() }
@@ -717,7 +666,7 @@ private fun Modifier.layerClicks(onClick: () -> Unit, onMenu: () -> Unit): Modif
 @Composable
 private fun MenuEntry(label: String, danger: Boolean = false, onClick: () -> Unit) {
     androidx.compose.material3.DropdownMenuItem(
-        text = { Text(label, fontSize = 12.sp, color = if (danger) Color(0xFFFF8A80) else Color.White) },
+        text = { Text(label, fontSize = PanelStyle.Body, color = if (danger) Color(0xFFFF9A9A) else LABEL) },
         onClick = onClick,
         modifier = Modifier.height(32.dp)
     )
@@ -737,7 +686,8 @@ private fun GroupRow(vm: VisualizerViewModel, g: SceneGroup, pick: Set<Int>?, st
                 .fillMaxWidth()
                 .padding(vertical = 1.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (selected) Color(0x66FFC107) else Color(0x22FFC107))
+                .background(if (selected) PanelStyle.Accent.copy(alpha = 0.18f) else PanelStyle.Raised)
+                .border(1.dp, if (selected) PanelStyle.Accent.copy(alpha = 0.55f) else Color.Transparent, RoundedCornerShape(8.dp))
                 .layerClicks(
                     onClick = {
                         if (pick != null) members.forEach { if ((it.id in pick) == ticked) vm.togglePick(it.id) } else vm.selectGroup(g.id)
@@ -747,25 +697,25 @@ private fun GroupRow(vm: VisualizerViewModel, g: SceneGroup, pick: Set<Int>?, st
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                if (open) "▾" else "▸", color = LABEL, fontSize = 13.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+            Box(
+                Modifier
+                    .clip(PanelStyle.Pill)
                     .clickable { open = !open }
-                    .padding(horizontal = 6.dp)
-            )
-            if (pick != null) Text(if (ticked) "☑ " else "☐ ", color = LABEL, fontSize = 13.sp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) { Chevron(open, LABEL) }
+            if (pick != null) { CheckMark(ticked); Spacer(Modifier.width(6.dp)) }
             Text(
-                "${g.name}  (${members.size})",
-                color = if (g.visible) LABEL else Color(0xFF8A8A92),
-                fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                g.name,
+                color = if (g.visible) LABEL else PanelStyle.Disabled,
+                fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                 modifier = Modifier.weight(1f)
             )
+            Text("${members.size}", color = SUBTLE, fontSize = PanelStyle.Tiny, modifier = Modifier.padding(end = 4.dp))
             VisibleChip(g.visible) { vm.toggleGroupVisible(g.id) }
         }
         androidx.compose.material3.DropdownMenu(
             expanded = menu, onDismissRequest = { menu = false },
-            modifier = Modifier.background(Color(0xFF26262E))
+            modifier = Modifier.background(PanelStyle.Raised)
         ) {
             MenuEntry("Rename") { menu = false; startRename(true, g.id, g.name) }
             MenuEntry("Duplicate") { menu = false; vm.duplicateGroup(g.id) }
@@ -788,7 +738,8 @@ private fun ObjectRow(vm: VisualizerViewModel, ob: SceneObject, indent: Boolean,
                 .fillMaxWidth()
                 .padding(vertical = 1.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (selected) Color(0x44FFFFFF) else Color(0x14FFFFFF))
+                .background(if (selected) PanelStyle.Accent.copy(alpha = 0.18f) else Color.Transparent)
+                .border(1.dp, if (selected) PanelStyle.Accent.copy(alpha = 0.55f) else Color.Transparent, RoundedCornerShape(8.dp))
                 .layerClicks(
                     onClick = { if (pick != null) vm.togglePick(ob.id) else vm.select(ob.id) },
                     onMenu = { if (pick == null) { vm.select(ob.id); menu = true } }
@@ -796,12 +747,12 @@ private fun ObjectRow(vm: VisualizerViewModel, ob: SceneObject, indent: Boolean,
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (pick != null) Text(if (ob.id in pick) "☑ " else "☐ ", color = LABEL, fontSize = 13.sp)
+            if (pick != null) { CheckMark(ob.id in pick); Spacer(Modifier.width(8.dp)) }
             Text(
                 ob.name,
-                color = if (ob.visible) LABEL else Color(0xFF8A8A92),
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = if (ob.visible) LABEL else PanelStyle.Disabled,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 modifier = Modifier.weight(1f)
             )
@@ -809,7 +760,7 @@ private fun ObjectRow(vm: VisualizerViewModel, ob: SceneObject, indent: Boolean,
         }
         androidx.compose.material3.DropdownMenu(
             expanded = menu, onDismissRequest = { menu = false },
-            modifier = Modifier.background(Color(0xFF26262E))
+            modifier = Modifier.background(PanelStyle.Raised)
         ) {
             MenuEntry("Rename") { menu = false; startRename(false, ob.id, ob.name) }
             MenuEntry("Group…") { menu = false; vm.startGroupPick() }
@@ -823,17 +774,7 @@ private fun ObjectRow(vm: VisualizerViewModel, ob: SceneObject, indent: Boolean,
 }
 
 @Composable
-private fun VisibleChip(visible: Boolean, onClick: () -> Unit) {
-    Text(
-        if (visible) "shown" else "hidden",
-        color = if (visible) SUBTLE else Color(0xFFFF8A80),
-        fontSize = 10.sp,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 1.dp)
-    )
-}
+private fun VisibleChip(visible: Boolean, onClick: () -> Unit) = EyeToggle(visible, onClick)
 
 /** One control. [key] is normally the setting's own key; for a single bar it is e.g. "fb.color#3". */
 @Composable
@@ -859,17 +800,18 @@ private fun ParamControl(
 @Composable
 private fun TextControl(label: String, value: String, onChange: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = LABEL, fontSize = 12.sp, modifier = Modifier.width(70.dp))
+        Text(label, color = LABEL, fontSize = PanelStyle.Body, modifier = Modifier.width(92.dp))
         BasicTextField(
             value = value,
             onValueChange = onChange,
             singleLine = true,
-            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-            cursorBrush = SolidColor(Color.White),
+            textStyle = TextStyle(color = LABEL, fontSize = 12.sp),
+            cursorBrush = SolidColor(PanelStyle.Accent),
             modifier = Modifier
                 .weight(1f)
-                .background(Color(0x33FFFFFF), RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .background(PanelStyle.Control, PanelStyle.FieldShape)
+                .border(1.dp, PanelStyle.ControlBorder, PanelStyle.FieldShape)
+                .padding(horizontal = 8.dp, vertical = 5.dp)
         )
     }
 }
@@ -877,10 +819,10 @@ private fun TextControl(label: String, value: String, onChange: (String) -> Unit
 /** One-line version of [NumControl]: label, slider and typed number side by side. */
 @Composable
 private fun CompactNum(p: Param.Num, value: Float, onChange: (Float) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(92.dp)) {
-            Text(p.label, color = LABEL, fontSize = 11.sp, lineHeight = 12.sp, maxLines = 2)
-            if (p.unit.isNotBlank()) Text(p.unit.trim(), color = SUBTLE, fontSize = 9.sp, maxLines = 1)
+            Text(p.label, color = LABEL, fontSize = PanelStyle.Body, lineHeight = 13.sp, maxLines = 2)
+            if (p.unit.isNotBlank()) Text(p.unit.trim(), color = SUBTLE, fontSize = 8.sp, lineHeight = 9.sp, maxLines = 1)
         }
         ThinSlider(
             value = value.coerceIn(p.min, p.max),
@@ -890,7 +832,7 @@ private fun CompactNum(p: Param.Num, value: Float, onChange: (Float) -> Unit) {
                 .weight(1f)
                 .padding(horizontal = 4.dp)
         )
-        NumberField(p, value, onChange, 62.dp)
+        NumberField(p, value, onChange, 54.dp)
     }
 }
 
@@ -898,7 +840,7 @@ private fun CompactNum(p: Param.Num, value: Float, onChange: (Float) -> Unit) {
 @Composable
 private fun CompactChoice(p: Param.Choice, value: Int, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(p.label, color = LABEL, fontSize = 11.sp, lineHeight = 12.sp, maxLines = 2, modifier = Modifier.width(92.dp))
+        Text(p.label, color = LABEL, fontSize = PanelStyle.Body, lineHeight = 13.sp, maxLines = 2, modifier = Modifier.width(92.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             p.options.forEachIndexed { i, option -> SmallButton(option, selected = value == i) { onChange(i) } }
         }
@@ -910,10 +852,10 @@ private fun CompactChoice(p: Param.Choice, value: Int, onChange: (Int) -> Unit) 
 private fun NumControl(p: Param.Num, value: Float, onChange: (Float) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(p.label, color = LABEL, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(p.label, color = LABEL, fontSize = PanelStyle.Body, modifier = Modifier.weight(1f))
             NumberField(p, value, onChange)
             if (p.unit.isNotEmpty()) {
-                Text(p.unit, color = SUBTLE, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+                Text(p.unit, color = SUBTLE, fontSize = PanelStyle.Small, modifier = Modifier.padding(start = 4.dp))
             }
         }
         ThinSlider(
@@ -940,8 +882,11 @@ private fun NumberField(p: Param.Num, value: Float, onCommit: (Float) -> Unit, w
         value = if (focused) text else fmt.format(value),
         onValueChange = { text = it },
         singleLine = true,
-        textStyle = TextStyle(color = Color.White, fontSize = 13.sp, textAlign = TextAlign.End),
-        cursorBrush = SolidColor(Color.White),
+        textStyle = TextStyle(
+            color = LABEL, fontSize = PanelStyle.Body, textAlign = TextAlign.End,
+            fontFeatureSettings = "tnum" // digits of equal width, so numbers don't jitter
+        ),
+        cursorBrush = SolidColor(PanelStyle.Accent),
         keyboardOptions = KeyboardOptions(
             // The plain number keypad has no minus sign on many keyboards.
             keyboardType = if (p.min < 0f) KeyboardType.Text else KeyboardType.Decimal,
@@ -953,8 +898,9 @@ private fun NumberField(p: Param.Num, value: Float, onCommit: (Float) -> Unit, w
         }),
         modifier = Modifier
             .width(width)
-            .background(Color(0x33FFFFFF), RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .background(PanelStyle.Control, PanelStyle.FieldShape)
+            .border(1.dp, if (focused) PanelStyle.Accent else PanelStyle.ControlBorder, PanelStyle.FieldShape)
+            .padding(horizontal = 6.dp, vertical = 3.dp)
             .onFocusChanged { state ->
                 if (state.isFocused && !focused) text = fmt.format(value)
                 if (!state.isFocused && focused) commit()
@@ -965,9 +911,9 @@ private fun NumberField(p: Param.Num, value: Float, onCommit: (Float) -> Unit, w
 
 @Composable
 private fun ToggleControl(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = LABEL, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = LABEL, fontSize = PanelStyle.Body, modifier = Modifier.weight(1f))
+        MiniSwitch(checked, onChange = onChange)
     }
 }
 
@@ -978,10 +924,10 @@ private fun ChoiceControl(p: Param.Choice, value: Int, onChange: (Int) -> Unit) 
             .fillMaxWidth()
             .padding(vertical = 2.dp)
     ) {
-        Text(p.label, color = LABEL, fontSize = 12.sp)
+        Text(p.label, color = LABEL, fontSize = PanelStyle.Body, modifier = Modifier.padding(bottom = 3.dp))
         Row(
             Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             p.options.forEachIndexed { i, option -> SmallButton(option, selected = value == i) { onChange(i) } }
         }
@@ -999,29 +945,31 @@ private fun ColorControl(p: Param.ColorPick, key: String, argb: Int, onChange: (
     Row(
         Modifier
             .fillMaxWidth()
+            .clip(PanelStyle.FieldShape)
             .clickable { open = !open }
-            .padding(vertical = 6.dp),
+            .padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(p.label, color = LABEL, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(p.label, color = LABEL, fontSize = PanelStyle.Body, modifier = Modifier.weight(1f))
         Box(
             Modifier
-                .size(28.dp)
-                .background(Color(argb), CircleShape)
-                .border(1.dp, Color.White, CircleShape)
+                .size(width = 30.dp, height = 17.dp)
+                .background(Color(argb), PanelStyle.Pill)
+                .border(1.dp, Color(0x40FFFFFF), PanelStyle.Pill)
         )
     }
     if (open) {
         Row(
             Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             SWATCHES.forEach { sw ->
                 Box(
                     Modifier
-                        .size(32.dp)
+                        .size(22.dp)
                         .background(Color(sw), CircleShape)
-                        .border(1.dp, Color(0x88FFFFFF), CircleShape)
+                        .border(if (sw == argb) 2.dp else 1.dp, if (sw == argb) Color.White else Color(0x33FFFFFF), CircleShape)
+                        .clip(CircleShape)
                         .clickable { onChange(sw) }
                 )
             }
@@ -1031,11 +979,11 @@ private fun ColorControl(p: Param.ColorPick, key: String, argb: Int, onChange: (
         val fromHsv = { h: Float, sat: Float, v: Float ->
             onChange(android.graphics.Color.HSVToColor(floatArrayOf(h, sat, v)))
         }
-        Text("Hue", color = SUBTLE, fontSize = 11.sp)
+        Text("Hue", color = SUBTLE, fontSize = PanelStyle.Tiny, modifier = Modifier.padding(top = 4.dp))
         ThinSlider(value = hsv[0], onValueChange = { fromHsv(it, hsv[1], hsv[2]) }, valueRange = 0f..360f)
-        Text("Saturation", color = SUBTLE, fontSize = 11.sp)
+        Text("Saturation", color = SUBTLE, fontSize = PanelStyle.Tiny, modifier = Modifier.padding(top = 4.dp))
         ThinSlider(value = hsv[1], onValueChange = { fromHsv(hsv[0], it, hsv[2]) }, valueRange = 0f..1f)
-        Text("Brightness", color = SUBTLE, fontSize = 11.sp)
+        Text("Brightness", color = SUBTLE, fontSize = PanelStyle.Tiny, modifier = Modifier.padding(top = 4.dp))
         ThinSlider(value = hsv[2], onValueChange = { fromHsv(hsv[0], hsv[1], it) }, valueRange = 0f..1f)
     }
 }
@@ -1054,12 +1002,16 @@ private fun ImageControl(
     ) {
         Box(
             Modifier
-                .size(48.dp)
-                .background(Color(0xFF333333), RoundedCornerShape(6.dp)),
+                .size(38.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(PanelStyle.Raised)
+                .border(1.dp, PanelStyle.ControlBorder, RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center
         ) {
             if (img != null) {
-                Image(bitmap = img, contentDescription = null, modifier = Modifier.fillMaxSize().padding(2.dp))
+                Image(bitmap = img, contentDescription = null, modifier = Modifier.fillMaxSize().padding(3.dp))
+            } else {
+                Text("+", color = SUBTLE, fontSize = 14.sp)
             }
         }
         Column(
@@ -1067,11 +1019,11 @@ private fun ImageControl(
                 .weight(1f)
                 .padding(horizontal = 10.dp)
         ) {
-            Text(p.label, color = LABEL, fontSize = 12.sp)
-            Text(if (path == null) "Using the default shape" else "Custom image", color = SUBTLE, fontSize = 11.sp)
+            Text(p.label, color = LABEL, fontSize = PanelStyle.Body, lineHeight = 13.sp)
+            Text(if (path == null) "Default shape" else "Custom image", color = SUBTLE, fontSize = PanelStyle.Tiny)
         }
-        TextButton(onClick = { onPick(key) }) { Text("Choose") }
-        if (path != null) TextButton(onClick = onClear) { Text("Clear") }
+        SmallButton(if (path == null) "Choose" else "Change") { onPick(key) }
+        if (path != null) { Spacer(Modifier.width(4.dp)); SmallButton("Clear", danger = true) { onClear() } }
     }
 }
 
@@ -1083,15 +1035,15 @@ private fun MeterRow(label: String, vm: VisualizerViewModel, color: Color, read:
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = LABEL, fontSize = 12.sp, modifier = Modifier.width(68.dp))
+        Text(label, color = SUBTLE, fontSize = PanelStyle.Small, modifier = Modifier.width(60.dp))
         Canvas(
             Modifier
                 .weight(1f)
-                .height(8.dp)
+                .height(5.dp)
         ) {
             vm.frameTick.intValue
             val r = CornerRadius(size.height / 2f)
-            drawRoundRect(color = Color(0x33FFFFFF), cornerRadius = r)
+            drawRoundRect(color = Color(0x1FFFFFFF), cornerRadius = r)
             val w = size.width * read(vm.analyzer).coerceIn(0f, 1f)
             if (w > 0f) drawRoundRect(color = color, size = Size(w, size.height), cornerRadius = r)
         }
@@ -1127,58 +1079,4 @@ object PanelMemory {
             override fun component1(): Boolean = value
             override fun component2(): (Boolean) -> Unit = { value = it }
         }
-}
-
-/**
- * A thin slider (2 dp track, small knob) that takes little room in the panel. Tap or drag sideways to set it;
- * vertical drags still scroll the panel.
- */
-@Composable
-internal fun ThinSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    onValueChangeFinished: (() -> Unit)? = null,
-) {
-    val change by androidx.compose.runtime.rememberUpdatedState(onValueChange)
-    val finished by androidx.compose.runtime.rememberUpdatedState(onValueChangeFinished)
-    val range by androidx.compose.runtime.rememberUpdatedState(valueRange)
-    val knob = 6.dp
-    fun valueAt(x: Float, width: Float, knobPx: Float): Float {
-        val t = ((x - knobPx) / max(1f, width - 2f * knobPx)).coerceIn(0f, 1f)
-        return range.start + t * (range.endInclusive - range.start)
-    }
-    Canvas(
-        modifier
-            .fillMaxWidth()
-            .height(18.dp)
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = {
-                    change(valueAt(it.x, size.width.toFloat(), knob.toPx()))
-                    finished?.invoke()
-                })
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { change(valueAt(it.x, size.width.toFloat(), knob.toPx())) },
-                    onDragEnd = { finished?.invoke() },
-                    onDragCancel = { finished?.invoke() },
-                    onHorizontalDrag = { ch, _ ->
-                        ch.consume()
-                        change(valueAt(ch.position.x, size.width.toFloat(), knob.toPx()))
-                    }
-                )
-            }
-    ) {
-        val k = knob.toPx()
-        val y = size.height / 2f
-        val span = (valueRange.endInclusive - valueRange.start).takeIf { it != 0f } ?: 1f
-        val t = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-        val x = k + t * (size.width - 2f * k)
-        val track = 2.dp.toPx()
-        drawLine(Color(0x55FFFFFF), Offset(k, y), Offset(size.width - k, y), strokeWidth = track)
-        drawLine(Color(0xFF4DA3FF), Offset(k, y), Offset(x, y), strokeWidth = track)
-        drawCircle(Color.White, radius = k, center = Offset(x, y))
-    }
 }
