@@ -79,13 +79,13 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Audio source ----
 
-    fun openFile(uri: Uri) {
+    fun openFile(uri: Uri, play: Boolean = true) {
         stopCapture()
         currentUri = uri
         fileName = queryName(uri)
         errorText = null
         positionMs = 0L
-        player.start(uri)
+        player.start(uri, 0L, play)
         startAnalysis(uri)
     }
 
@@ -206,6 +206,107 @@ class VisualizerViewModel(app: Application) : AndroidViewModel(app) {
         if (CaptureHub.isCapturing || !lab.playing) return
         errorText = null
         player.start(uri, ((lab.songStartSec + lab.t) * 1000).toLong(), play = true)
+    }
+
+    // ---- Editor (projects, layers, keyframes, lyrics, export) ----
+    // The editor keeps its own state (EditorState); the view model only connects it to the song player,
+    // the song analysis and live capture, which the rest of the app shares.
+
+    val editor by lazy { com.example.musicvisualizer.editor.EditorState(getApplication<Application>()).also { st ->
+        st.onUserSeek = { editorSyncSong() }
+    } }
+    val lyricSync = com.example.musicvisualizer.editor.LyricSync()
+    var editorOpen by mutableStateOf(false)
+        private set
+    private var editorSongTried: String? = null
+
+    fun openEditor() {
+        motionLab = false
+        editor.playing = false
+        if (player.isPlaying) player.pause()
+        editorOpen = true
+    }
+
+    fun closeEditor() {
+        editor.playing = false
+        lyricSync.stop()
+        if (player.isPlaying) player.pause()
+        editor.saveNow()
+        editorOpen = false
+    }
+
+    private fun editorSongMatches(): Boolean {
+        val want = editor.project.songUri ?: return false
+        return currentUri?.toString() == want
+    }
+
+    /** Called once per display frame by the editor screen. */
+    fun editorTick(dt: Float) {
+        val st = editor
+        val want = st.project.songUri
+        // The project's song is loaded into the shared player (once per project song) and analyzed.
+        if (want != null && !editorSongMatches() && editorSongTried != want && !CaptureHub.isCapturing) {
+            editorSongTried = want
+            try { openFile(Uri.parse(want), play = false) } catch (_: Throwable) { st.note("Couldn't open the project's song. Choose it again in Project.") }
+        }
+        st.setAnalysis(if (editorSongMatches()) analysis else null)
+        val songTime = if (editorSongMatches() && player.isPlaying && !CaptureHub.isCapturing) player.positionSec else null
+        val live = if (CaptureHub.isCapturing) analyzer else null
+        st.tick(dt, songTime, live)
+        if (!st.playing && player.isPlaying && editorSongMatches()) player.pause()
+    }
+
+    fun editorSeek(f: Double) = editor.seekFromUi(f)
+
+    fun editorTogglePlay() {
+        val st = editor
+        st.playing = !st.playing
+        if (st.playing) {
+            if (st.shownFrame >= st.project.durationFrames - 1) st.seek(0.0)
+            editorSyncSong()
+        } else if (player.isPlaying) player.pause()
+    }
+
+    /** Puts the song at the playhead and plays it, when the editor is playing and the project's song is loaded. */
+    private fun editorSyncSong() {
+        val st = editor
+        val uri = currentUri ?: return
+        if (!editorSongMatches() || CaptureHub.isCapturing) return
+        if (!st.playing) { if (player.isPlaying) player.pause(); return }
+        errorText = null
+        val sec = st.project.songStartSec + st.shownFrame / st.project.fps.toDouble()
+        player.start(uri, (sec * 1000).toLong().coerceAtLeast(0L), play = true)
+    }
+
+    fun editorSetSong(uri: Uri) {
+        val name = queryName(uri) ?: "Song"
+        editorSongTried = uri.toString()
+        openFile(uri, play = false)
+        editor.playing = false
+        editor.edit { it.songUri = uri.toString(); it.songName = name }
+        editor.note("Song set: $name. Beats appear on the timeline when the analysis finishes.")
+    }
+
+    fun editorExport(opt: com.example.musicvisualizer.editor.ProjectExport.Options) {
+        val st = editor
+        if (st.exportProgress != null) return
+        st.playing = false
+        if (player.isPlaying) player.pause()
+        st.saveNow()
+        st.exportProgress = 0f
+        val app = getApplication<Application>()
+        val project = st.project
+        val an = if (editorSongMatches()) analysis else null
+        val beats = st.beatFrames.copyOf()
+        Thread {
+            val msg = try {
+                com.example.musicvisualizer.editor.ProjectExport.run(app, project, an, beats, opt) { p -> handler.post { st.exportProgress = p } }
+            } catch (e: Throwable) {
+                com.example.musicvisualizer.motion.CrashLog.write(app, e)
+                "Export failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+            handler.post { st.exportProgress = null; st.note(msg) }
+        }.start()
     }
 
     // ---- Scene editing ----

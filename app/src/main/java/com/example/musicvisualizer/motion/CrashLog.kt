@@ -16,13 +16,18 @@ object CrashLog {
         val app = context.applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
-            try {
-                val sw = StringWriter()
-                e.printStackTrace(PrintWriter(sw))
-                file(app).writeText("Thread: ${thread.name}\n$sw")
-            } catch (_: Throwable) {}
+            write(app, e, thread.name)
             previous?.uncaughtException(thread, e)
         }
+    }
+
+    /** Saves an error's text so the app can show it (crashes, and caught failures such as a failed export). */
+    fun write(context: Context, e: Throwable, where: String = Thread.currentThread().name) {
+        try {
+            val sw = StringWriter()
+            e.printStackTrace(PrintWriter(sw))
+            file(context.applicationContext).writeText("Thread: $where\n$sw")
+        } catch (_: Throwable) {}
     }
 
     /** The last crash's text (first lines), or null. */

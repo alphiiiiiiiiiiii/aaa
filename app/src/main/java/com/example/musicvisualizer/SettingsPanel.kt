@@ -266,6 +266,7 @@ private fun SourceBlock(vm: VisualizerViewModel, onOpenFile: () -> Unit, onToggl
         SmallButton("Open file") { onOpenFile() }
         SmallButton(if (vm.isPlaying) "Pause" else "Play", enabled = vm.fileName != null && !vm.capturing) { vm.togglePlay() }
         SmallButton(if (vm.capturing) "Stop capturing" else "Capture other apps") { onToggleCapture() }
+        SmallButton("✦ Editor") { vm.openEditor() }
         SmallButton("✦ Motion lab") { vm.openMotionLab() }
     }
     if (vm.fileName != null && !vm.capturing) SeekBlock(vm)

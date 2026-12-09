@@ -95,6 +95,10 @@ fun VisualizerScreen(vm: VisualizerViewModel) {
         }
     }
 
+    if (vm.editorOpen) {
+        EditorScreen(vm)
+        return
+    }
     if (vm.motionLab) {
         MotionLabScreen(vm)
         return

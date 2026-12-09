@@ -64,16 +64,32 @@ object MotionExporter {
         opt: Options = Options(),
         onProgress: (Float) -> Unit,
     ): Uri {
+        val frames = (scene.durationSec * opt.fps).toInt()
+        return encodeMp4(context, "motion_${scene.title.replace(' ', '_')}", opt, frames, null) { emit ->
+            renderFrames(scene, analysis, songStartSec, opt) { f, _, bmp -> emit(bmp); onProgress((f + 1f) / frames) }
+        }
+    }
+
+    /** A song section to put under the video: [uri] from [startSec] for the video's length. */
+    class AudioClip(val uri: Uri, val startSec: Double)
+
+    /**
+     * Export engine > MP4 writer: H.264 video from frames handed to `emit` (each a width x height Bitmap), plus
+     * optional AAC audio cut from a song. Saves into Movies/MusicVisualizer and returns the Uri.
+     */
+    fun encodeMp4(context: Context, baseName: String, opt: Options, frames: Int, audio: AudioClip?,
+                  render: (emit: (Bitmap) -> Unit) -> Unit): Uri {
         val resolver = context.contentResolver
-        val name = "motion_${scene.title.replace(' ', '_')}_${System.currentTimeMillis() / 1000}.mp4"
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.DISPLAY_NAME, "${baseName}_${System.currentTimeMillis() / 1000}.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/MusicVisualizer")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("Couldn't create the video file")
+        // Audio first, into memory (a minute of AAC is about 1 MB), so both tracks can be added before the muxer starts.
+        val aac = audio?.let { try { AudioTrackEncoder.encode(context, it.uri, it.startSec, frames / opt.fps.toDouble()) } catch (_: Throwable) { null } }
 
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, opt.width, opt.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
@@ -101,7 +117,10 @@ object MotionExporter {
                     when {
                         idx == MediaCodec.INFO_TRY_AGAIN_LATER -> return
                         idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            track = mx.addTrack(codec.outputFormat); mx.start(); muxerStarted = true
+                            track = mx.addTrack(codec.outputFormat)
+                            val aTrack = aac?.let { mx.addTrack(it.format) }
+                            mx.start(); muxerStarted = true
+                            if (aac != null && aTrack != null) aac.samples.forEach { (buf, bi) -> mx.writeSampleData(aTrack, buf, bi) }
                         }
                         idx >= 0 -> {
                             val buf = codec.getOutputBuffer(idx)
@@ -116,20 +135,20 @@ object MotionExporter {
 
             val w = opt.width; val h = opt.height
             val argb = IntArray(w * h)
-            val frames = (scene.durationSec * opt.fps).toInt()
-            renderFrames(scene, analysis, songStartSec, opt) { f, timeUs, bmp ->
+            var index = 0
+            render { bmp ->
                 bmp.getPixels(argb, 0, w, 0, 0, w, h)
                 var inIdx: Int
                 do { inIdx = codec.dequeueInputBuffer(10_000L); if (inIdx < 0) drain(0L) } while (inIdx < 0)
                 val image = codec.getInputImage(inIdx) ?: throw IllegalStateException("Encoder gave no input image")
                 Yuv.fill(argb, w, h, image)
-                codec.queueInputBuffer(inIdx, 0, w * h * 3 / 2, timeUs, 0)
+                codec.queueInputBuffer(inIdx, 0, w * h * 3 / 2, index * 1_000_000L / opt.fps, 0)
+                index++
                 drain(0L)
-                onProgress((f + 1f) / frames)
             }
             var inIdx: Int
             do { inIdx = codec.dequeueInputBuffer(10_000L); if (inIdx < 0) drain(0L) } while (inIdx < 0)
-            codec.queueInputBuffer(inIdx, 0, 0, frames * 1_000_000L / opt.fps, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            codec.queueInputBuffer(inIdx, 0, 0, index * 1_000_000L / opt.fps, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             var waits = 0
             while (!sawEos && waits++ < 500) drain(10_000L)
             ok = muxerStarted

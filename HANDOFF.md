@@ -172,3 +172,8 @@ Shared operations (reuse these; don't write second versions):
   ("Legendary · red white blue" and "Legendary · pastel", 60 s timed to the user's song from 0:48.93, 123 BPM, drop at scene 31.2 s; "Pastel dawn" 20 s).
   Clips take colours/shapes as parameters: make a new look by passing settings, not by copying a clip. Extra clips: EmitterClip, GridFloorClip, BlindsClip, StripeWipeClip, EmblemShapes.
 - Motion lab UI: scene picker, timeline with one row per clip (eye/solo/tap-to-seek), Debug overlay, Export MP4.
+
+
+## 11. Editor (branch motion-lab, package `editor` + EditorScreen.kt / EditorPanels.kt)
+The full editor ("✦ Editor" button next to Motion lab). Map of every part and how it connects, plus the build
+order of the whole app: **ARCHITECTURE.md**. Phase checklist (what is built, what is next): **EDITOR_PLAN.md**.
